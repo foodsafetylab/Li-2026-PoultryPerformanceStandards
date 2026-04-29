@@ -1,0 +1,188 @@
+---
+title: "Prevalence exploration"
+output: html_document
+---
+
+```{r}
+rm(list = ls())
+library(anytime)
+library(tidyverse)
+library(dplyr)
+library(openxlsx)
+```
+
+```{r}
+#data_2015<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2015")
+#data_2016<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2016")
+#data_2017<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2017")
+#data_2018<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2018")
+#data_2019<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2019")
+#data_2020<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2020")
+#data_2021<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2021")
+#data_2022<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2022")
+#data_2023<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2023")
+#data_2024<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2024")
+#data_2025<-read.xlsx("Raw Data/usda_fsis_data.xlsx", sheet = "usda_fsis_data_2025")
+#data <- do.call(rbind, list(data_2015,data_2016,data_2017,data_2018,data_2019,data_2020,data_2021,data_2022,data_2023,data_2024,data_2025))
+#write.xlsx(data, "Raw Data/usda_fsis_data_combined.xlsx")
+data<-read.xlsx("Raw Data/usda_fsis_data_combined.xlsx")
+```
+
+```{r}
+data <- subset(data, data$project_code == "HC_CPT_LBW01"|data$project_code == "HC_CH_CARC01"| data$project_code == "HC_CH_COM01")
+data<- subset(data, data$salmonella_sp_analysis == "Positive" | data$salmonella_sp_analysis == "Negative")
+data$collection_date<-as.Date(data$collection_date)
+
+#check for prevalence 2015 - 2026 
+data$calendar_year <- ifelse(data$collection_date >= "2015-01-01" & data$collection_date <= "2015-12-31", 2015, 
+                             ifelse(data$collection_date >= "2016-01-01" & data$collection_date <= "2016-12-31", 2016, 
+                                    ifelse(data$collection_date >= "2017-01-01" & data$collection_date <= "2017-12-31", 2017, 
+                                           ifelse(data$collection_date >= "2018-01-01" & data$collection_date <= "2018-12-31", 2018, 
+                                                  ifelse(data$collection_date >= "2019-01-01" & data$collection_date <= "2019-12-31", 2019, 
+                                                         ifelse(data$collection_date >= "2020-01-01" & data$collection_date <= "2020-12-31", 2020, 
+                                                                ifelse(data$collection_date >= "2021-01-01" & data$collection_date <= "2021-12-31", 2021, 
+                                                                       ifelse(data$collection_date >= "2022-01-01" & data$collection_date <= "2022-12-31", 
+                                                                              2022, 
+                                                                              ifelse(data$collection_date >= "2023-01-01" & data$collection_date <= "2023-12-31", 
+                                                                                     2023, 
+                                                                                     ifelse(data$collection_date >= "2024-01-01" & data$collection_date <= "2024-12-31", 
+                                                                                            2024, ifelse(data$collection_date >= "2025-01-01" & data$collection_date <= "2025-12-31", 2025, NA)))))))))))
+
+prevalence_count_per_year_per_type <- function(type, year){
+
+  subset_data <- data$salmonella_sp_analysis[
+    data$project_code == type & data$calendar_year == year
+  ]
+
+  n <- length(subset_data)
+  x <- sum(subset_data == "Positive")
+
+  p <- x/n
+
+  # logit transform
+  logit_p <- log(p/(1-p))
+
+  # standard error of logit
+  se_logit <- sqrt(1/(n*p*(1-p)))
+
+  z <- qnorm(0.975)   # 95% CI
+
+  lower_logit <- logit_p - z * se_logit
+  upper_logit <- logit_p + z * se_logit
+
+  # inverse logit
+  lower_ci <- exp(lower_logit) / (1 + exp(lower_logit))
+  upper_ci <- exp(upper_logit) / (1 + exp(upper_logit))
+
+  data.frame(
+    Type = type,
+    Year = year,
+    Total = n,
+    Positive = x,
+    Percent_Positive = p,
+    CI_Lower = lower_ci,
+    CI_Upper = upper_ci
+  )
+}
+
+  
+
+prevalence_parts <- do.call(rbind,
+  lapply(2015:2025, function(i) {
+    prevalence_count_per_year_per_type("HC_CPT_LBW01", i)
+  })
+)
+
+print(prevalence_parts)
+
+prevalence_ground <- do.call(rbind,
+  lapply(2015:2025, function(i) {
+    prevalence_count_per_year_per_type("HC_CH_COM01", i)
+  })
+)
+
+print(prevalence_ground)
+
+prevalence_carcass <- do.call(rbind,
+  lapply(2015:2025, function(i) {
+    prevalence_count_per_year_per_type("HC_CH_CARC01", i)
+  })
+)
+
+print(prevalence_carcass)
+
+prevalence_results<-do.call(rbind, list(prevalence_parts,prevalence_ground,prevalence_carcass))
+#write.xlsx(prevalence_results, "outputs/salmonella_prevalence_CI_over_time.xlsx")
+
+```
+
+```{r}
+library(ggplot2)
+
+
+ggplot(prevalence_results,
+       aes(x = Year, y = Percent_Positive*100, color = Type)) +
+  geom_line(size = 1) +
+  geom_point(size = 1) +
+  geom_errorbar(aes(ymin = CI_Lower*100, ymax = CI_Upper*100), width = 0.2) +
+  labs(
+    x = "Year",
+    y = "Percent Positive (%)",
+    color = "Product Type"
+  ) +
+  theme_minimal()
+
+
+ggplot(prevalence_results,
+       aes(x = Year, y = Percent_Positive*100, color = Type, fill = Type)) +
+  geom_line() +
+  geom_ribbon(aes(ymin = CI_Lower*100, ymax = CI_Upper*100),
+              alpha = 0.2, color = NA)+
+    labs(
+    x = "Year",
+    y = "Percent Positive (%)",
+    color = "Product Type"
+  ) +
+  theme_minimal()
+
+
+```
+
+```{r}
+### fit with a b-spline 
+library(splines)
+
+prevalence_results <- prevalence_results %>%
+  group_by(Type) %>%
+  mutate(bs_fit = predict(lm(Percent_Positive ~ bs(Year, df=4))))
+
+ggplot(prevalence_results,
+       aes(x = Year, y = Percent_Positive*100, color = Type)) +
+  geom_point() +
+  geom_line(aes(y = bs_fit*100), linewidth = 1.2) +
+  theme_minimal()+
+    labs(
+    x = "Year",
+    y = "Percent Positive (%)",
+    color = "Product Type"
+  ) 
+
+### fit with penalized b-spline 
+library(mgcv)
+
+prevalence_results <- prevalence_results %>%
+  group_by(Type) %>%
+  mutate(pbs_fit = predict(gam(Percent_Positive ~ s(Year, bs = "ps", k = 6), method = "REML")))
+
+ggplot(prevalence_results,
+       aes(x = Year, y = Percent_Positive*100, color = Type)) +
+  geom_point() +
+  geom_line(aes(y = pbs_fit*100), linewidth = 1.2) +
+  theme_minimal()+
+    labs(
+    x = "Year",
+    y = "Percent Positive (%)",
+    color = "Product Type"
+  ) 
+
+```

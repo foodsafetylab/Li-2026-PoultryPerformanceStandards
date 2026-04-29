@@ -1,0 +1,516 @@
+---
+title: "Fitting distribution"
+author: "Yiyi Li"
+date: "2025-08-26"
+output: html_document
+---
+
+```{r}
+library(readxl)
+library(fitdistrplus)
+library(stringr)
+library(pastecs)
+library(knitr)
+library(MASS)
+library(anytime)
+library(tidyverse)
+library(dplyr)
+```
+
+```{r} 
+
+#fsis_haccp_turkey_2024_fit <- qpcr_fit(subset_data, 1/30, 10^1, 10^7, Log_fit = "log10") 
+
+qpcr_fit <- function (input_table, lod, enumeration_lower, enumeration_upper, Log_fit) {
+  # Create left/right table ----
+  left_right_table <- data.frame(
+    matrix(
+      ncol = 2,
+      nrow = dim(input_table)[1]
+    )
+  )
+  colnames(left_right_table) <- c('left', 'right')
+  colnames(input_table) <- c("test","value")
+  left_right_table_Log <- left_right_table  
+
+    # fill left/right table ----
+if(Log_fit=="log10"){
+  
+   for(i in 1:nrow(input_table)){
+  x <- input_table$value[i]
+  y <- input_table$test[i]
+
+    if (y=="Positive") {
+      if (grepl(">", x)) { # right-censored 
+        left_right_table_Log$left[i] <- log10(enumeration_upper)
+        left_right_table_Log$right[i] <- NA
+      } else if (grepl("<", x)) { # interval-censored
+        left_right_table_Log$left[i] <- log10(lod)
+        left_right_table_Log$right[i] <- log10(enumeration_lower)
+      } else {
+        x <- as.numeric(x) # Is a "real number" and can be checked with numerical rules
+      }
+      
+      if (enumeration_upper<x) { # right-censored
+        left_right_table_Log$left[i] <- log10(enumeration_upper)
+        left_right_table_Log$right[i] <- NA
+      } else if ((enumeration_lower)<=x & x<=(enumeration_upper)) { # no-censored data (use exact value)
+        left_right_table_Log$left[i] <- log10(x)
+        left_right_table_Log$right[i] <- log10(x)
+      } else if (x < enumeration_lower) { # interval-censored 
+        left_right_table_Log$left[i] <- log10(lod)
+        left_right_table_Log$right[i] <- log10(enumeration_lower)
+      }
+    } else if (y=="Negative") { # left-censored
+      left_right_table_Log$left[i] <- NA
+      left_right_table_Log$right[i] <- log10(lod)
+    }
+    }
+    
+left_right_table_Log$left<-as.numeric(left_right_table_Log$left)
+left_right_table_Log$right<-as.numeric(left_right_table_Log$right)
+left_right_table_Log <<- left_right_table_Log[!(is.na(left_right_table_Log$left) & is.na(left_right_table_Log$right)),] 
+
+  # Return ----
+  fit <- (fitdistrplus::fitdistcens(left_right_table_Log, "norm"))
+
+  summary_fit <- summary(fit)
+  fit_plot<-plot(fit)
+  return(summary_fit)
+  return(fit_plot)
+}else{
+
+if(Log_fit=="ln"){
+     for(i in 1:nrow(input_table)){
+  x <- input_table$value[i]
+  y <- input_table$test[i]
+
+    if (y=="Positive") {
+      if (grepl(">", x)) { # right-censored 
+        left_right_table$left[i] <- (enumeration_upper)
+        left_right_table$right[i] <- NA
+      } else if (grepl("<", x)) { # interval-censored
+        left_right_table$left[i] <- (lod)
+        left_right_table$right[i] <- (enumeration_lower)
+      } else {
+        x <- as.numeric(x) # Is a "real number" and can be checked with numerical rules
+      }
+      
+      if (enumeration_upper<x) { # right-censored
+        left_right_table$left[i] <- (enumeration_upper)
+        left_right_table$right[i] <- NA
+      } else if ((enumeration_lower)<=x & x<=(enumeration_upper)) { # no-censored data (use exact value)
+        left_right_table$left[i] <- (x)
+        left_right_table$right[i] <- (x)
+      } else if (x < enumeration_lower) { # interval-censored 
+        left_right_table$left[i] <- (lod)
+        left_right_table$right[i] <- (enumeration_lower)
+      }
+    } else if (y=="Negative") { # left-censored
+      left_right_table$left[i] <- NA
+      left_right_table$right[i] <- (lod)
+    }
+    }
+    
+left_right_table$left<-as.numeric(left_right_table$left)
+left_right_table$right<-as.numeric(left_right_table$right)
+left_right_table <<- left_right_table[!(is.na(left_right_table$left) & is.na(left_right_table$right)),]
+
+  # Return ----
+  fit <- (fitdistrplus::fitdistcens(left_right_table, "lnorm"))
+  summary_fit <- summary(fit)
+  fit_plot<-plot(fit)
+  return(summary_fit)
+  return(fit_plot)
+}else{
+  if(Log_fit=="No"){ #if the data is log10 value already
+       for(i in 1:nrow(input_table)){
+  x <- input_table$value[i]
+  y <- input_table$test[i]
+
+    if (y=="Positive") {
+      if (grepl(">", x)) { # right-censored 
+        left_right_table_Log$left[i] <- (enumeration_upper)
+        left_right_table_Log$right[i] <- NA
+      } else if (grepl("<", x)) { # interval-censored
+        left_right_table_Log$left[i] <- (lod)
+        left_right_table_Log$right[i] <- (enumeration_lower)
+      } else {
+        x <- as.numeric(x) # Is a "real number" and can be checked with numerical rules
+      }
+      
+      if (enumeration_upper<x) { # right-censored
+        left_right_table_Log$left[i] <- (enumeration_upper)
+        left_right_table_Log$right[i] <- NA
+      } else if ((enumeration_lower)<=x & x<=(enumeration_upper)) { # no-censored data (use exact value)
+        left_right_table_Log$left[i] <- (x)
+        left_right_table_Log$right[i] <- (x)
+      } else if (x < enumeration_lower) { # interval-censored 
+        left_right_table_Log$left[i] <- (lod)
+        left_right_table_Log$right[i] <- (enumeration_lower)
+      }
+    } else if (y=="Negative") { # left-censored
+      left_right_table_Log$left[i] <- NA
+      left_right_table_Log$right[i] <- (lod)
+    }
+    }
+    
+left_right_table_Log$left<-as.numeric(left_right_table_Log$left)
+left_right_table_Log$right<-as.numeric(left_right_table_Log$right)
+left_right_table_Log <<- left_right_table_Log[!(is.na(left_right_table_Log$left) & is.na(left_right_table_Log$right)),] # why some columns are NA? since they have NULL for the Salmonella test results
+
+  # Return ----
+  fit <- (fitdistrplus::fitdistcens(left_right_table_Log, "norm"))
+  summary_fit <- summary(fit)
+  fit_plot<-plot(fit)
+  return(summary_fit)
+  return(fit_plot)
+  }
+}}
+  
+  }
+```
+
+```{r}
+
+fitted_count_parts <- function(mean, sd) {
+  cat(paste0(
+    ">100 CFU (Fit): ", round((1 - pnorm(log10(100), mean, sd, TRUE)) * 100, 3), "%\n",
+    ">10 CFU (Fit): ", round((1 - pnorm(log10(10), mean, sd, TRUE)) * 100, 3), "%\n",
+    ">1 CFU (Fit): ", round((1 - pnorm(log10(1), mean, sd, TRUE)) * 100, 3), "%\n",
+    ">LOD (Positive) (Fit): ", round((1 - pnorm(log10(1/30), mean, sd, TRUE)) * 100, 3), "%\n",
+    "Negative (Fit): ", round(pnorm(log10(1/30), mean, sd, TRUE) * 100, 3), "%\n"
+  ))
+}
+
+fitted_count_ground <- function(mean, sd) {
+  cat(paste0(
+    ">100 CFU (Fit): ", round((1 - pnorm(log10(100), mean, sd, TRUE)) * 100, 3), "%\n",
+    ">10 CFU (Fit): ", round((1 - pnorm(log10(10), mean, sd, TRUE)) * 100, 3), "%\n",
+    ">1 CFU (Fit): ", round((1 - pnorm(log10(1), mean, sd, TRUE)) * 100, 3), "%\n",
+    ">LOD (Positive) (Fit): ", round((1 - pnorm(log10(1/325), mean, sd, TRUE)) * 100, 3), "%\n",
+    "Negative (Fit): ", round(pnorm(log10(1/325), mean, sd, TRUE) * 100, 3), "%\n"
+  ))
+}
+
+```
+
+```{r}
+##select data from 2023-01-01 to 2024-12-31 (12-month timeframe)
+data$collection_date <- anydate(data$collection_date)
+subset_data <- subset(data, data$collection_date > "2024-03-30" & data$collection_date < "2025-03-30")
+
+### Subset data to two columns for censored fitting 
+subset_data <- subset(subset_data, select = c("salmonella_sp_analysis", "salmonella_quantitative_cfu_ml"))
+
+### Do censored fitting and generate the log10normal parameters (mean, sd)
+fsis_haccp_turkey_2024_fit <- qpcr_fit(subset_data, 1/30, 10^1, 10^7, Log_fit = "log10") 
+
+fsis_haccp_turkey_2024_fit$estimate
+
+fitted_count_parts(fsis_haccp_turkey_2024_fit$estimate[1], fsis_haccp_turkey_2024_fit$estimate[2])
+
+
+###Observed counts and proportions
+subset_data$salmonella_quantitative_cfu_ml <- as.numeric(subset_data$salmonella_quantitative_cfu_ml)
+nrow(subset_data)
+sum(subset_data$salmonella_sp_analysis =="Negative")
+sum(subset_data$salmonella_sp_analysis =="Negative")/nrow(subset_data)*100
+sum(subset_data$salmonella_sp_analysis =="Positive")
+sum(subset_data$salmonella_sp_analysis =="Positive")/nrow(subset_data)*100
+sum(subset_data$salmonella_quantitative_cfu_ml>10, na.rm = TRUE)
+sum(subset_data$salmonella_quantitative_cfu_ml>10, na.rm = TRUE)/nrow(subset_data)*100
+sum(subset_data$salmonella_quantitative_cfu_ml>100, na.rm = TRUE)
+sum(subset_data$salmonella_quantitative_cfu_ml>100, na.rm = TRUE)/nrow(subset_data)*100
+
+#### with new standard deviation
+fitted_count_parts(-5.024754, 2.556531)
+```
+
+```{r from level distribution to proportion in MW}
+###get the subset data for probability estimation 
+summary_prop<- summary_52 %>% dplyr::select(establishment_id, number_wks, no_sample_test, no_sample_m_fail, no_sample_M_fail, per_sample_m_fail,per_sample_M_fail,n_rw_morethan1_sample)
+
+n_sample <- 14870
+sample_greater_lod <- 1225
+sample_greater_100 <- 31
+(prop_100_obs <- sample_greater_100/n_sample)
+(prop_lod_obs <- sample_greater_lod/n_sample)
+(prop_100_fit <- 1 - pnorm(log10(100), fsis_haccp_turkey_2024_fit$estimate[1], fsis_haccp_turkey_2024_fit$estimate[2], TRUE))
+(prop_lod_fit <- 1 - pnorm(log10(1/30), fsis_haccp_turkey_2024_fit$estimate[1], fsis_haccp_turkey_2024_fit$estimate[2], TRUE))
+
+prop_100_fit_new<-(1 - pnorm(log10(100), -5.024754, 2.556531, TRUE))
+prop_lod_fit_new<-(1 - pnorm(log10(1/30), -5.024754, 2.556531, TRUE))
+
+
+summary_prop$P_at_least_1_test_M_fail <- pbinom(0, summary_prop$no_sample_test, prop_100_obs, lower.tail = FALSE)
+mean(summary_prop$P_at_least_1_test_M_fail)
+
+
+### Calculate the predicted percentage of Cat 3 
+summary_prop$P_at_least_1_test_M_fail_fit <- pbinom(0, summary_prop$no_sample_test, prop_100_fit, lower.tail = FALSE) # similar to this calculation: 
+mean(summary_prop$P_at_least_1_test_M_fail_fit)
+
+
+#qbinom(mean(summary_prop$P_at_least_1_test_M_fail), 14870 , prop_100_obs, lower.tail = TRUE)
+#qbinom(mean(summary_prop$P_at_least_1_test_M_fail_fit), 14870 , prop_100_fit, lower.tail = TRUE)
+
+summary_prop$P_at_least_7.7per_test_m_fail_unadjusted <- pbinom(floor(summary_prop$no_sample_test*0.077), summary_prop$no_sample_test, prop_lod_obs, lower.tail = FALSE)
+mean(summary_prop$P_at_least_7.7per_test_m_fail_unadjusted)
+
+### Calculate the predicted percentage of Cat 2 without adjustment 
+summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit <- pbinom(floor(summary_prop$no_sample_test*0.077), summary_prop$no_sample_test, prop_lod_fit, lower.tail = FALSE)
+mean(summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit)
+
+
+for (i in 1:nrow(summary_prop)) {
+if(summary_prop$no_sample_test[i]>=52){
+  summary_prop$P_at_least_7.7per_test_m_fail_adjusted[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077), summary_prop$no_sample_test[i], prop_lod_obs, lower.tail = FALSE)
+}else if(summary_prop$no_sample_test[i]<52){
+    summary_prop$P_at_least_7.7per_test_m_fail_adjusted[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077+1), summary_prop$no_sample_test[i], prop_lod_obs, lower.tail = FALSE)
+}
+}
+mean(summary_prop$P_at_least_7.7per_test_m_fail_adjusted)
+
+
+### Calculate the predicted percentage of Cat 2 with adjustment 
+for (i in 1:nrow(summary_prop)) {
+if(summary_prop$no_sample_test[i]>=52){
+  summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077), summary_prop$no_sample_test[i], prop_lod_fit, lower.tail = FALSE)
+}else if(summary_prop$no_sample_test[i]<52){
+    summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077+1), summary_prop$no_sample_test[i], prop_lod_fit, lower.tail = FALSE)
+}
+}
+mean(summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit)
+
+
+#write.xlsx(summary_prop, "outputs/probability_outputs.xlsx")
+
+
+```
+
+
+
+```{r}
+###get the new prevalence (for Salmonella mean and sd) and get the new m and M fail proportion
+## P(M fail) >0 sample over 100 CFU/mL 
+
+(1 - pnorm(log10(100), -5.024754, 2.556531, TRUE))
+
+prop_100_fit
+
+### we have Cat 3 decreased to 4.6%, after we make the probability of 100 CFU by half. 
+
+for (i in seq(1, 3, by = 0.1)){
+  print(c(i, mean(pbinom(0, summary_prop$no_sample_test, prop_100_fit/i, lower.tail = FALSE))))
+}
+
+prop_100_fit/2.1
+
+find_sd <- function(target_p = 0.001428629, #
+                    mean = -5.024754,
+                    x = 2, #log10(100)
+                    sd_interval = c(0.01, 20)) {
+  
+  # function whose root we want (difference between pnorm and target)
+  f <- function(sd) {
+    pnorm(x, mean = mean, sd = sd, lower.tail = FALSE) - target_p
+  }
+  
+  # use uniroot to find sd that makes f(sd) = 0
+  result <- uniroot(f, interval = sd_interval)
+  
+  return(result$root)
+}
+
+# find the SD
+find_sd()
+
+fitted_count_parts(-5.024754, 2.355169)
+
+### what is the new probability of LOD and 100 CFU with new SD
+(1 - pnorm(log10(100), -5.024754, 2.355169, TRUE))
+(1 - pnorm(log10(1/30), -5.024754, 2.355169, TRUE))
+
+prop_lod_fit
+prop_lod_fit_new<-(1 - pnorm(log10(1/30), -5.024754, 2.355169, TRUE))
+
+### new Category 2 percentage
+summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit_new <- pbinom(floor(summary_prop$no_sample_test*0.077), summary_prop$no_sample_test, prop_lod_fit_new, lower.tail = FALSE)
+mean(summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit_new)
+
+for (i in 1:nrow(summary_prop)) {
+if(summary_prop$no_sample_test[i]>=52){
+  summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit_new[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077), summary_prop$no_sample_test[i], prop_lod_fit_new, lower.tail = FALSE)
+}else if(summary_prop$no_sample_test[i]<52){
+    summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit_new[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077+1), summary_prop$no_sample_test[i], prop_lod_fit_new, lower.tail = FALSE)
+}
+}
+mean(summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit_new)
+
+```
+
+```{r extra exploration}
+
+###Beta distribution
+prop_M_fail <- summary_prop$P_at_least_1_test_M_fail_fit
+
+library(fitdistrplus)
+
+fit_beta <- fitdist(prop_M_fail, "beta")
+
+fit_beta
+
+###Binomial distribution
+x <- summary_prop$no_sample_m_fail
+n <- summary_prop$no_sample_test
+
+df <- data.frame(x = x, n = n)
+fit_bin <- glm(cbind(x, n - x) ~ 1, family = binomial, data = df)
+fit_bin
+
+
+# Parameters
+n_test <- 52
+p_test <- 0.08197853
+
+# Support of X
+x_test <- 0:n_test
+
+# PMF values
+pmf <- dbinom(x_test, size = n_test, prob = p_test)
+
+# Plot
+plot(x_test, pmf, type = "b", lwd = 3,
+     xlab = "x",
+     ylab = "P(X = x)",
+     main = paste("Binomial PMF: n =", n_test, ", p =", p_test))
+points(x_test, pmf, pch = 16)
+
+
+
+
+# First binomial distribution
+n1 <- 52
+p1 <- 0.003
+x1 <- 0:n1
+y1 <- dbinom(x1, n1, p1)
+
+# Second binomial distribution
+n2 <- 52
+p2 <- 0.0015
+x2 <- 0:n2
+y2 <- dbinom(x2, n2, p2)
+
+# Plot the first curve
+plot(
+  x1, y1, type = "b", lwd = 2,
+  xlab = "k", ylab = "P(X = k)",
+  main = "Binomial PMF Curves",
+  ylim = c(0, max(c(y1, y2))),
+  xlim = c(0, 5)
+)
+
+# Add the second curve
+lines(x2, y2, type = "b", col = "red", lwd = 2)
+
+# Add a legend
+legend("topright",
+       legend = c(paste0("n=", n1, ", p=", p1),
+                  paste0("n=", n2, ", p=", p2)),
+       col = c("black", "red"),
+       lwd = 2)
+
+###Beta-binomial distribution
+library(VGAM)
+
+fit_betabin <- vglm(cbind(x, n - x) ~ 1, betabinomial, trace = TRUE)
+coef(fit_betabin)
+
+fit_betabin
+
+
+### Correlation between m and M failures 
+tbl <- matrix(c(15, 11,
+                128, 306),
+              nrow = 2, byrow = TRUE)
+
+chisq.test(tbl)
+
+
+
+pbinom(2, 13, 0.01, lower.tail = FALSE)
+
+
+# Parameters
+mean1 <- -5.04
+sd1   <- 2.56
+
+mean2 <- -5.04
+sd2   <- 2.37
+
+# Choose an x‑range that covers both curves well
+x_min <- mean1 - 4*sd1
+x_max <- mean1 + 4*sd1
+
+# Plot the first normal distribution
+curve(
+  dnorm(x, mean1, sd1),
+  from = x_min, to = x_max,
+  lwd = 2, col = "black",
+  xlab = "x", ylab = "Density",
+  main = "Normal Distributions", 
+  xlim = c(-3, 3)
+)
+
+# Add the second normal distribution
+curve(
+  dnorm(x, mean2, sd2),
+  from = x_min, to = x_max,
+  lwd = 2, col = "red",
+  add = TRUE
+)
+
+# Legend
+legend(
+  "topright",
+  legend = c(
+    paste0("mean=", mean1, ", sd=", sd1),
+    paste0("mean=", mean2, ", sd=", sd2)
+  ),
+  col = c("black", "red"),
+  lwd = 2
+)
+
+
+###log10-normal distribution
+mu<- -5.024754
+sigma <- 2.556531
+
+x <- seq(mu - 4*sigma, mu + 4*sigma, length.out = 1000)
+y <- dnorm(x, mean = mu, sd = sigma)
+
+library(ggplot2)
+
+df <- data.frame(x = x, y = y)
+
+p <- ggplot(df, aes(x, y)) +
+  geom_line(color = "red", linewidth = 1) +
+  labs(title = "Normal Distribution",
+       x = "x",
+       y = "Density")+
+  theme_classic() +
+  theme(
+    plot.background  = element_rect(fill = "transparent", color = NA),
+    panel.background = element_rect(fill = "transparent", color = NA)
+  )
+
+ggsave("graphs/Salmonella_level_distribution.png",
+       plot = p,
+       width = 8,
+       height = 4,
+       dpi = 300)
+
+dnorm(-1.522879, mean = mu, sd = sigma)
+
+```

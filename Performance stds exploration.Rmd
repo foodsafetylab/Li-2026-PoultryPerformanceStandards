@@ -1,0 +1,667 @@
+---
+title: "Performance standard options and category"
+author: "Yiyi Li, Jungeun Lee, Cecil Barnett-Neefs"
+date: "2025-08-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+rm(list = ls())
+library(anytime)
+library(tidyverse)
+library(dplyr)
+library(openxlsx)
+```
+
+```{r}
+## pull up data files
+data2023<- read.csv("Raw Data/raw_poultry_sampling_data_fy2023.csv", header=TRUE)
+data2024 <- read.csv("Raw Data/raw_poultry_sampling_data_fy2024.csv", header=TRUE)
+data2025 <- read.csv("Raw Data/raw_poultry_sampling_data_fy2025.csv", header=TRUE)
+
+## combine data files into one "data" dataframe
+data <- rbind(data2023, data2024)
+data <- rbind(data, data2025)
+
+##convert dates to YYYY-MM-DD format
+##select data from 2023-01-01 to 2024-12-31 (12-month timeframe)
+data$collection_date <- anydate(data$collection_date)
+
+##select data from chicken parts project only
+data <- subset(data, data$project_code == "HC_CPT_LBW01")
+
+## exclude samples with no data result
+data <- subset(data, data$salmonella_sp_analysis!="NULL")
+
+##change screening result of Negative samples with an enumeration value to "Positive"
+data$salmonella_sp_analysis[data$salmonella_sp_analysis=="Negative" & data$salmonella_quantitative_cfu_ml!="NULL"]<-"Positive"
+
+##positive samples with no enumeration result considered as <10 CFU/g
+data$salmonella_quantitative_cfu_ml[data$salmonella_sp_analysis == "Positive" & data$salmonella_quantitative_cfu_ml == "NULL"] <- "<10"
+
+data$salmonella_quantitative_cfu_ml[which(data$salmonella_quantitative_cfu_ml == "NULL")] <- NA
+
+### Salmonella results categorical
+data$cfu_ml_category<-NA
+
+data$cfu_ml_category[grep("<", data$salmonella_quantitative_cfu_ml)] <- "Left Censor"
+
+data$cfu_ml_category[grep("~", data$salmonella_quantitative_cfu_ml)] <- "Interval Censor"
+
+data$cfu_ml_category[grep(">", data$salmonella_quantitative_cfu_ml)] <- "Right Censor"
+
+data$cfu_ml_category[which(!is.na(data$salmonella_quantitative_cfu_ml) & is.na(data$cfu_ml_category))] <- "Value"
+
+data$cfu_ml_category[is.na(data$cfu_ml_category)] <- "N/A"
+
+### Salmonella results numerical 
+data$cfu_ml_numeric<-as.numeric(gsub("<", "", data$salmonella_quantitative_cfu_ml))
+```
+
+
+```{r}
+##clean up establishment_name column
+data$company_name=data$establishment_name
+
+data$company_name[grep("Tyson", data$establishment_name)] <- "Tyson Foods, Inc."
+data$company_name[grep("US Foods", data$establishment_name)] <- "US Foods, Inc."
+data$company_name[grep("Allen Brothers", data$establishment_name)] <- "Allen Brothers, LLC"
+data$company_name[grep("Allen Harim", data$establishment_name)] <- "Allen Harim Foods, LLC"
+data$company_name[grep("Amick Farms", data$establishment_name)] <- "Amick Farms, LLC"
+data$company_name[grep("AMICK FARMS", data$establishment_name)] <- "Amick Farms, LLC"
+data$company_name[grep("Case Farms", data$establishment_name)] <- "Case Farms Processing, Inc."
+data$company_name[grep("C &S", data$establishment_name)] <- "C & S Poultry"
+data$company_name[grep("Gold Creek", data$establishment_name)] <- "Gold Creek Processing, LLC"
+data$company_name[grep("Halperns'", data$establishment_name)] <- "Halperns' Steak and Seafood Company, LLC"
+data$company_name[grep("House of Raeford", data$establishment_name)] <- "House of Raeford Farms, Inc."
+data$company_name[grep("JCG", data$establishment_name)] <- "JCG Industries"
+data$company_name[grep("Keystone", data$establishment_name)] <- "Keystone Foods, LLC"
+data$company_name[grep("Koch Foods", data$establishment_name)] <- "Koch Foods, LLC"
+data$company_name[grep("Mar-Jac", data$establishment_name)] <- "Mar-Jac Poultry, Inc."
+data$company_name[grep("Mountaire Farms", data$establishment_name)] <- "Mountaire Farms, Inc."
+data$company_name[grep("Norman W. Fries", data$establishment_name)] <- "Norman W. Fries, Inc."
+data$company_name[grep("Ozark Mountain Poultry", data$establishment_name)] <- "Ozark Mountain Poultry, Inc."
+data$company_name[grep("Peco Foods", data$establishment_name)] <- "Peco Foods, Inc."
+data$company_name[grep("Perdue", data$establishment_name)] <- "Perdue Foods, LLC"
+data$company_name[grep("PERDUE", data$establishment_name)] <- "Perdue Foods, LLC"
+data$company_name[grep("Sanderson Farms", data$establishment_name)] <- "Sanderson Farms, Inc."
+data$company_name[grep("Shamrock", data$establishment_name)] <- "Shamrock Foods Company"
+data$company_name[grep("SHENANDOAH", data$establishment_name)] <- "Shenandoah Valley Organic, LLC"
+data$company_name[grep("Soulshine", data$establishment_name)] <- "Soulshine Farms, LLC"
+data$company_name[grep("US Foods", data$establishment_name)] <- "US Foods, Inc."
+data$company_name[grep("Wayne Farms", data$establishment_name)] <- "Wayne Farms, LLC"
+data$company_name[grep("Brakebush", data$establishment_name)] <- "Brakebush"
+data$company_name[grep("Buckhead Meat", data$establishment_name)] <- "Buckhead Meat & Seafood"
+data$company_name[grep("George's Further Processing", data$establishment_name)] <- "George's Processing, Inc."
+data$company_name[grep("House of Raeford", data$establishment_name)] <- "House of Raeford Farms, Inc."
+data$company_name[grep("House Of Raeford", data$establishment_name)] <- "House of Raeford Farms, Inc."
+data$company_name[grep("Wayne Farms", data$establishment_name)] <- "Sanderson Farms, Inc."
+
+##save all the establishment IDs in a separate vector
+establishment_ids <- sort(unique(data$establishment_id))
+establishment_numbers <- sort(unique(data$establishment_number))
+
+##pull up MPI directory csv
+establishment_size_data<-read.csv("MPI_Directory_by_Establishment_Number.csv", header=TRUE)
+
+##select for establishments that are present in our establishment_ids vector
+establishment_size_data<-filter(establishment_size_data, establishment_size_data$establishment_id %in% data$establishment_id)
+
+data$establishment_size=NA
+data$establishment_zip=NA
+data$latitude=NA
+data$longitude=NA
+
+for (i in 1:length(establishment_ids)) {
+  row = establishment_size_data[which(establishment_size_data$establishment_id==establishment_ids[i], arr.ind=TRUE)[1],]
+  data$establishment_size[data$establishment_id==establishment_ids[i]]<-row$size
+  data$establishment_zip[data$establishment_id==establishment_ids[i]]<-row$zip
+  data$latitude[data$establishment_id==establishment_ids[i]]<-row$latitude
+  data$longitude[data$establishment_id==establishment_ids[i]]<-row$longitude
+}
+```
+
+```{r}
+##filter out only the relevant columns
+data<-dplyr::select(data, establishment_id, establishment_number, establishment_name, establishment_size, establishment_state, project_code, collection_date, sample_source_name, product_type, salmonella_sp_analysis, salmonella_quantitative_cfu_ml, cfu_ml_category, cfu_ml_numeric, company_name, establishment_zip, latitude, longitude)
+```
+
+
+
+```{r}
+#######
+###create function for by moving windows or by number samples
+moving_window_per_establishment_result <- function(
+  data, 
+  date_start,
+  date_end,
+  n_moving_window,
+  by_week = TRUE, 
+  number_sample, 
+  size_adjust_1, 
+  size_adjust_2,  
+  m_thres,
+  m_cutoff,
+  M_thres, 
+  gradient_cut = TRUE) {
+
+data$result<-NA
+
+if(is.numeric(m_thres)){
+data$result[which(data$cfu_ml_numeric >= m_thres & data$cfu_ml_category == "Value")] <- "little m"
+data$m_fail <- ifelse(data$cfu_ml_numeric >= m_thres, "Yes", "No") 
+data$m_fail[is.na(data$result)] <- "No"
+}else {
+  if(m_thres=="LOD"){
+  data$result[which(data$cfu_ml_numeric >= 10)] <- "little m"
+  data$m_fail <- ifelse(data$result == "little m", "Yes", "No") 
+  data$m_fail[is.na(data$result)] <- "No"
+} }
+
+
+data$result[which(data$cfu_ml_numeric >= M_thres & data$cfu_ml_category == "Value")] <- "big M"
+
+data$M_fail <- ifelse(data$result == "big M", "Yes", "No") 
+data$M_fail[is.na(data$result)] <- "No"
+
+data$result[data$cfu_ml_category=="N/A"] <- "PASS"
+data$result[is.na(data$result)] <- "PASS"
+  
+  # Filter data to date range
+  data <- data %>%
+    filter(
+      collection_date >= as.Date(date_start),
+      collection_date <= as.Date(date_end)
+    )
+
+  pct <- function(x, n) ifelse(n > 0, x / n * 100, 0)
+
+  mw_results <- data.frame()
+
+  for (est in establishment_ids) {
+
+    est_data <- data %>% filter(establishment_id == est)
+    if (nrow(est_data) == 0) next
+
+    row_info <- est_data[1, ]
+    min_date <- min(est_data$collection_date)
+
+    # -------------------------------
+    # BY-WEEK Moving WINDOW
+    # -------------------------------
+    if (by_week) {
+
+      start_date <- as.Date(date_start)
+      end_date   <- start_date + days(n_moving_window * 7 - 1)
+      i <- 1
+
+      while (end_date <= as.Date(date_end)) {
+
+        df <- est_data %>%
+          filter(collection_date %within% interval(start_date, end_date))
+
+        n_Cat1   <- sum(df$result == "PASS",     na.rm = TRUE)
+        n_Cat2   <- sum(df$result == "little m", na.rm = TRUE)
+        n_Cat3   <- sum(df$result == "big M",    na.rm = TRUE)
+        n_m_fail <- sum(df$m_fail == "Yes",      na.rm = TRUE)
+        n_M_fail <- sum(df$M_fail == "Yes",      na.rm = TRUE)
+
+        total_samples_est  <- n_Cat1 + n_Cat2 + n_Cat3
+
+        m_adj <- ifelse(total_samples_est >= size_adjust_2, pct(n_m_fail, total_samples_est),
+          ifelse(n_m_fail > 0, pct(n_m_fail - 1, total_samples_est), 0))
+        
+        est_size_flag <- ifelse(total_samples_est >= size_adjust_1,"PASS", "FAIL")
+
+        
+        #------------------------------
+        # Original Proposed prevalence-based
+        #-------------------------------
+        
+        mw_results <- bind_rows(
+          mw_results,
+          data.frame(
+            establishment_id = est,
+            moving_window = i,
+            start_date = start_date,
+            end_date = end_date,
+            number_date = end_date - start_date,
+            total_samples_est_sample = total_samples_est,
+            est_size_flag = est_size_flag, 
+            n_m_fail = n_m_fail,
+            n_M_fail = n_M_fail,
+            n_Cat1 = n_Cat1,
+            n_Cat2 = n_Cat2,
+            n_Cat3 = n_Cat3,
+            m_fail_percentage = pct(n_m_fail, total_samples_est),
+            m_fail_percentage_adjust = m_adj,
+            Cat1_percent = pct(n_Cat1, total_samples_est),
+            Cat2_percent = pct(n_Cat2, total_samples_est),
+            Cat3_percent = pct(n_Cat3, total_samples_est),
+            pass_or_fail = ifelse(pct(n_m_fail, total_samples_est) > m_cutoff | n_M_fail > 0, "FAIL", "PASS"),
+            mw_category = ifelse(n_M_fail > 0, "3",
+                                 ifelse(pct(n_m_fail, total_samples_est) > m_cutoff, "2", "1")),
+            mw_category_adjust = ifelse(n_M_fail > 0, "3",
+                                        ifelse(m_adj > m_cutoff, "2", "1")),
+            mw_category_mM = ifelse(n_M_fail > 0 & m_adj < m_cutoff, "3",
+                                    ifelse(n_M_fail > 0 & m_adj > m_cutoff, "2&3",
+                                           ifelse(m_adj > m_cutoff, "2", "1"))),
+            mw_category_FSIS = ifelse(m_adj > 15.4, "3",
+                                 ifelse(m_adj > m_cutoff, "2", "1")),
+            establishment_size = row_info$establishment_size,
+            establishment_state = row_info$establishment_state,
+            stringsAsFactors = FALSE
+          )
+        )
+
+        start_date <- start_date + days(7)
+        end_date   <- end_date + days(7)
+        i <- i + 1
+      }
+
+    # -------------------------------
+    # BY-SAMPLE (EXPANDING) WINDOW
+    # -------------------------------
+    } else {
+
+      end_date   <- as.Date(date_end)
+      start_date <- end_date
+      i <- 1
+      
+      est_data <- est_data %>% arrange(collection_date)
+      
+      repeat {
+
+        df <- est_data %>%
+          filter(collection_date %within% interval(start_date, end_date))
+
+        n_Cat1   <- sum(df$result == "PASS",     na.rm = TRUE)
+        n_Cat2   <- sum(df$result == "little m", na.rm = TRUE)
+        n_Cat3   <- sum(df$result == "big M",    na.rm = TRUE)
+        n_m_fail <- sum(df$m_fail == "Yes",      na.rm = TRUE)
+        n_M_fail <- sum(df$M_fail == "Yes",      na.rm = TRUE)
+        total_samples_est  <- n_Cat1 + n_Cat2 + n_Cat3
+
+        if (total_samples_est >= number_sample) {
+
+          m_adj <- ifelse(
+            total_samples_est >= size_adjust_2, pct(n_m_fail, total_samples_est),
+            ifelse(n_m_fail > 0, pct(n_m_fail - 1, total_samples_est), 0)
+          )
+
+ est_size_flag <- ifelse(total_samples_est >= size_adjust_1,"PASS", "FAIL")
+
+        mw_results <- bind_rows(
+          mw_results,
+          data.frame(
+            establishment_id = est,
+            moving_window = i,
+            start_date = start_date,
+            end_date = end_date,
+            number_date = end_date - start_date,
+            total_samples_est_sample = total_samples_est,
+            est_size_flag = est_size_flag, 
+            n_m_fail = n_m_fail,
+            n_M_fail = n_M_fail,
+            n_Cat1 = n_Cat1,
+            n_Cat2 = n_Cat2,
+            n_Cat3 = n_Cat3,
+            m_fail_percentage = pct(n_m_fail, total_samples_est),
+            m_fail_percentage_adjust = m_adj,
+            M_fail_percentage = pct(n_M_fail, total_samples_est),
+            pass_or_fail = ifelse(pct(n_m_fail, total_samples_est) > m_cutoff | n_M_fail > 0, "FAIL", "PASS"),
+            mw_category = ifelse(n_M_fail > 0, "3",
+                                 ifelse(pct(n_m_fail, total_samples_est) > m_cutoff, "2", "1")),
+            mw_category_adjust = ifelse(n_M_fail > 0, "3",
+                                        ifelse(m_adj > m_cutoff, "2", "1")),
+            mw_category_mM = ifelse(n_M_fail > 0 & m_adj < m_cutoff, "3",
+                                    ifelse(n_M_fail > 0 & m_adj > m_cutoff, "2_3",
+                                           ifelse(m_adj > m_cutoff, "2", "1"))),
+            mw_category_FSIS = ifelse(m_adj > 15.4, "3",
+                                 ifelse(m_adj > m_cutoff, "2", "1")),
+            establishment_size = row_info$establishment_size,
+            establishment_state = row_info$establishment_state,
+            stringsAsFactors = FALSE
+            )
+          )
+          break
+        }
+     if (start_date <= min_date) break
+        
+        start_date <- start_date - days(7)
+        i <- i + 1
+      }
+    }
+  }
+  return(mw_results)
+}
+
+
+
+########## 
+## calculating percentages for the failed weeks
+summary_results <- function(mw_results) {
+
+  summary <- data.frame()
+
+  for (est in establishment_ids) {
+
+    sub <- mw_results[mw_results$establishment_id == est, ]
+    if (nrow(sub) == 0) next
+
+    total_n <- sum(sub$total_samples_est_sample)
+    total_m <- sum(sub$n_m_fail)
+    total_M <- sum(sub$n_M_fail)
+
+    n_rw <- sum(sub$total_samples_est_sample > 0)
+
+    row <- data[data$establishment_id == est, ][1, ]
+
+    summary <- dplyr::bind_rows(
+      summary,
+      data.frame(
+        establishment_id = est,
+        establishment_number = row$establishment_number,
+        establishment_name = row$establishment_name,
+        company_name = row$company_name,
+        establishment_size = row$establishment_size,
+        state = row$establishment_state,
+        number_wks = mean(sub$moving_window), 
+        number_days = mean(sub$number_date),
+        no_sample_test = total_n,
+        no_sample_m_fail = total_m,
+        no_sample_M_fail = total_M,
+        per_sample_m_fail = ifelse(total_n > 0, total_m / total_n, NA),
+        per_sample_m_fail_adj = sub$m_fail_percentage_adjust,
+        per_sample_M_fail = ifelse(total_n > 0, total_M / total_n, NA),
+        no_cat_1_mws = sum(sub$mw_category == "1", na.rm = TRUE),
+        no_cat_2_mws = sum(sub$mw_category == "2", na.rm = TRUE),
+        no_cat_3_mws = sum(sub$mw_category == "3", na.rm = TRUE),
+        no_cat_1_mws_adjust = sum(sub$mw_category_adjust == "1", na.rm = TRUE),
+        no_cat_2_mws_adjust = sum(sub$mw_category_adjust == "2", na.rm = TRUE),
+        no_cat_3_mws_adjust = sum(sub$mw_category_adjust == "3", na.rm = TRUE),
+        no_cat_1_mws_FSIS = sum(sub$mw_category_FSIS == "1", na.rm = TRUE),
+        no_cat_2_mws_FSIS = sum(sub$mw_category_FSIS == "2", na.rm = TRUE),
+        no_cat_3_mws_FSIS = sum(sub$mw_category_FSIS == "3", na.rm = TRUE),
+        n_rw_morethan1_sample = n_rw,
+        percent_cat_1_mws = ifelse(n_rw > 0,
+          sum(sub$mw_category == "1", na.rm = TRUE) / n_rw * 100, NA),
+        percent_cat_2_mws = ifelse(n_rw > 0,
+          sum(sub$mw_category == "2", na.rm = TRUE) / n_rw * 100, NA),
+        percent_cat_3_mws = ifelse(n_rw > 0,
+          sum(sub$mw_category == "3", na.rm = TRUE) / n_rw * 100, NA),
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+
+  summary
+}
+
+
+#######
+cat_percent_results <- function(summary) {
+  
+  total_rw <- sum(summary$n_rw_morethan1_sample)
+  
+  # Adjusted
+  adj_cat1 <- sum(summary$no_cat_1_mws_adjust)
+  adj_cat2 <- sum(summary$no_cat_2_mws_adjust)
+  adj_cat3 <- sum(summary$no_cat_3_mws_adjust)
+  
+  # Unadjusted
+  cat1_FSIS <- sum(summary$no_cat_1_mws_FSIS)
+  cat2_FSIS <- sum(summary$no_cat_2_mws_FSIS)
+  cat3_FSIS <- sum(summary$no_cat_3_mws_FSIS)
+  
+  # Build output dataframe
+  result <- data.frame(
+    category = c("cat1_adjust", "cat2_adjust", "cat3_adjust",
+                 "cat1_FSIS",     "cat2_FSIS",     "cat3_FSIS",
+                 "total_mw"),
+    
+    count = c(adj_cat1, adj_cat2, adj_cat3,
+              cat1_FSIS, cat2_FSIS, cat3_FSIS,
+              total_rw),
+    
+    percent = c(
+      adj_cat1 / total_rw * 100,
+      adj_cat2 / total_rw * 100,
+      adj_cat3 / total_rw * 100,
+      cat1_FSIS / total_rw * 100,
+      cat2_FSIS / total_rw * 100,
+      cat3_FSIS / total_rw * 100,
+      NA  
+    )
+  )
+  
+  return(result)
+}
+
+```
+
+
+```{r}
+
+mw_results_13<-moving_window_per_establishment_result(data, date_start ="2024-12-29", date_end ="2025-03-29",n_moving_window = 13, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 = NA, size_adjust_2 = NA, M_thres = 100)
+mw_results_13<- mw_results_13 %>% filter(est_size_flag == "PASS")
+
+mw_results_52<-moving_window_per_establishment_result(data, date_start ="2024-04-28", date_end ="2025-04-26",n_moving_window = 52, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
+mw_results_52<- mw_results_52 %>% filter(est_size_flag == "PASS")
+
+sample_results_13 <- moving_window_per_establishment_result(data, date_start = "2024-03-31", date_end = "2025-03-29", by_week = FALSE, number_sample = 13, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =3, size_adjust_2 = 13, M_thres = 100)
+
+sample_results_52 <- moving_window_per_establishment_result(data, date_start = "2024-03-31", date_end = "2025-03-29", by_week = FALSE, number_sample = 52, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
+
+
+mw_results_52<-moving_window_per_establishment_result(data, date_start ="2024-03-31", date_end ="2025-03-29",n_moving_window = 52, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
+mw_results_52<- mw_results_52 %>% filter(est_size_flag == "PASS")
+
+```
+
+
+```{r}
+summary_13<-summary_results(mw_results = mw_results_13)
+summary_52<-summary_results(mw_results = mw_results_52)
+summary_sample_13<- summary_results(sample_results_13)
+summary_sample_52<- summary_results(sample_results_52)
+
+write.xlsx(summary_52, "Outputs/52weeks_result.xlsx")
+```
+
+### Print results for table 
+```{r}
+cat_percent_results(summary_13)
+cat_percent_results(summary_52)
+cat_percent_results(summary_sample_13)
+cat_percent_results(summary_sample_52)
+```
+
+```{r}
+sum(mw_results_52$mw_category_FSIS == 1 & mw_results_52$mw_category_adjust ==3)
+
+table(mw_results_52$mw_category_FSIS)
+```
+
+
+```{r}
+library(ggplot2)
+
+sample_size_hist<- function(summary, x_variable, target_1, target_2, title, subtitle, subtitle_text_byEst, x_label, color){
+summary_prop<<- summary %>% select(establishment_id, number_wks, number_days, no_sample_test, no_sample_m_fail, no_sample_M_fail, per_sample_m_fail,per_sample_M_fail,n_rw_morethan1_sample, establishment_size)
+
+title_text <- paste0(title)
+subtitle_text <- paste0(subtitle)
+subtitle_text_byEst <- paste0(subtitle_text_byEst)
+x_axis_text <- paste0(x_label)
+fill_color <- color
+
+###create the histogram for sample size among 460 establishments 
+(graph_sample_size <<- ggplot(summary_prop, aes(x = {{x_variable}})) +
+  geom_histogram(
+    bins = 30,
+    color = "#FAFAFA",
+    fill = fill_color,
+    alpha = 0.9
+  ) +
+  scale_x_continuous(n.breaks = 15)+
+  labs(
+    title = title_text,
+    subtitle = subtitle_text,
+    x = x_axis_text,
+    y = paste0("Number of establishments, n=", sum(summary_prop$n_rw_morethan1_sample))
+  ) +
+  #geom_vline(xintercept = target_1, linetype = "dashed", color = "red", linewidth = 0.6) +
+  #geom_vline(xintercept = target_2, linetype = "dashed", color = "black", linewidth = 0.6) +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text = element_text(color = "#555555"),
+    plot.title = element_text(face = "bold", size = 16)
+  ))
+
+
+####create the sample size by establishment size
+n_labels <- summary_prop %>%
+  group_by(establishment_size) %>%
+  summarise(n_est = n())
+
+(graph_sample_size_byEstSize<<-ggplot(summary_prop, aes(x = {{x_variable}})) +
+  geom_histogram(
+    bins = 50,
+    fill = fill_color,
+    alpha = 0.9
+  ) +
+  scale_x_continuous(n.breaks = 10) +
+  scale_y_continuous(n.breaks = 10) +  
+  labs(
+    title = title_text,
+    subtitle = subtitle_text_byEst,
+    x = x_axis_text,
+    y = paste0("Number of establishments, n=", sum(summary_prop$n_rw_morethan1_sample))
+  ) +
+  facet_wrap(~ establishment_size, nrow = 1) + 
+  geom_text(
+    data = n_labels,
+    aes(x = -Inf, y = Inf, label = paste0("n = ", n_est)),
+    hjust = -0.1, vjust = 1.2,
+    inherit.aes = FALSE
+  ) +
+  #geom_vline(xintercept = target_1, linetype = "dashed", color = "red", linewidth = 0.6) +
+  #geom_vline(xintercept = target_2, linetype = "dashed", color = "black", linewidth = 0.6) +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text = element_text(color = "#555555"),
+    plot.title = element_text(face = "bold", size = 16)
+  ))
+
+
+}
+```
+
+```{r}
+library(dplyr)
+library(ggplot2)
+
+sample_size_hist <- function(summary){
+
+summary_prop <- summary %>%
+  dplyr::select(
+    establishment_id, number_wks, number_days,
+    no_sample_test, no_sample_m_fail, no_sample_M_fail,
+    per_sample_m_fail, per_sample_M_fail,
+    n_rw_morethan1_sample, establishment_size
+  )
+
+# Create Total panel
+summary_prop_facets <- summary_prop %>%
+  mutate(panel = as.character(establishment_size)) %>%
+  bind_rows(summary_prop %>% mutate(panel = "Total"))
+
+summary_prop_facets$panel <- factor(
+  summary_prop_facets$panel,
+  levels = c("Total", "Large", "Small", "Very Small", NA)
+)
+
+# Label table
+n_labels <- summary_prop %>%
+  group_by(establishment_size) %>%
+  summarise(n_est = n(), .groups = "drop") %>%
+  transmute(panel = as.character(establishment_size), n_est) %>%
+  bind_rows(
+    tibble(panel = "Total", n_est = nrow(summary_prop))
+  )
+
+n_labels$panel <- factor(
+  n_labels$panel,
+  levels = c("Total", "Large", "Small", "Very Small", NA)
+)
+
+# Plot
+graph_sample_size_long <<-
+  ggplot(summary_prop_facets,
+         aes(x = no_sample_test, fill = establishment_size)) +
+
+  geom_histogram(
+    bins = 30,
+    color = "#FAFAFA",
+    alpha = 0.9) +
+
+  scale_x_continuous(n.breaks = 10) +
+
+  facet_wrap(~ panel, ncol = 1) +
+
+  labs(
+    fill = "Establishment Size",
+    title = "Distribution of establishment sample size for a 52-week moving window",
+    subtitle = "From 03/31/2024 to 03/29/2025",
+    x = "Sample size per establishment",
+    y = "Number of establishments",
+    ) +
+
+  geom_text(
+    data = n_labels,
+    aes(x = -Inf, y = Inf, label = paste0("n = ", n_est)),
+    inherit.aes = FALSE,
+    hjust = -0.1,
+    vjust = 1.2) +
+
+  coord_cartesian(clip = "off") +
+
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text = element_text(color = "#555555"),
+    plot.title = element_text(face = "bold", size = 16),
+    plot.subtitle = element_text(size = 13,inherit.blank = FALSE),
+    strip.text = element_text(face = "bold")
+  )
+
+print(graph_sample_size_long)
+
+}
+
+sample_size_hist(summary = summary_52)
+
+ggsave("graphs/histogram_number_sample_52_long.png", graph_sample_size_long, width =10, height = 15)
+```
+
+
+```{r}
+sample_size_hist(summary_52, no_sample_test, NA, NA, title = "Distribution of establishment sample size for a 52-week moving window from 03/31/2024 to 03/29/2025", subtitle = "(i) Establishment sample size across all establishments", subtitle_text_byEst = "(ii) Establishment sample size by establishment size" , x_label = "Number of samples", color = "#A6CEE3")
+
+sample_size_hist(summary_13, no_sample_test, 52, 10, title = "Number of samples tested for one establishment", subtitle = "a 13-wk moving window from 12/29/2024 to 03/29/2025", x_label = "Number of samples", color = "#A6CEE3")
+
+sample_size_hist(summary_sample_13, number_wks, 52, 13, title = "Number of weeks for one establishment to collect at least 13 samples", subtitle = "data from 03/31/2024 to 03/29/2025", x_label = "Number of weeks", color = "#FDB462")
+
+graph_sample_size
+graph_sample_size_byEstSize
+
+ggsave("graphs/histogram_number_sample_52.png", graph_sample_size, width =15, height = 5, dpi = 300)
+ggsave("graphs/histogram_number_sample_52_byEstSize.png", graph_sample_size_byEstSize, width =15, height = 5, dpi = 300)
+
+sum(summary_prop$establishment_size =="Small", na.rm = TRUE)
+sum(summary_prop$establishment_size =="Large"&summary_prop$no_sample_test<10, na.rm = TRUE)
+sum(summary_prop$establishment_size =="Very Small"&summary_prop$no_sample_test<10, na.rm = TRUE)
+summary_prop$no_sample_test[summary_prop$establishment_size == "Large"]
+```
+
+
