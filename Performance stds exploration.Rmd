@@ -570,17 +570,32 @@ summary_prop <- summary %>%
     no_sample_test, no_sample_m_fail, no_sample_M_fail,
     per_sample_m_fail, per_sample_M_fail,
     n_rw_morethan1_sample, establishment_size
+  ) %>%
+  mutate(
+    establishment_size = ifelse(
+      is.na(establishment_size),
+      "No Size Information",
+      as.character(establishment_size)
+    )
   )
 
 # Create Total panel
 summary_prop_facets <- summary_prop %>%
   mutate(panel = as.character(establishment_size)) %>%
-  bind_rows(summary_prop %>% mutate(panel = "Total"))
+  bind_rows(summary_prop %>% mutate(panel = "All Sizes"))
+
+summary_prop_facets <- summary_prop_facets %>%
+  mutate(establishment_size = factor(
+    establishment_size,
+    levels = c("Large", "Small", "Very Small", "No Size Information")
+  ))
 
 summary_prop_facets$panel <- factor(
   summary_prop_facets$panel,
-  levels = c("Total", "Large", "Small", "Very Small", NA)
+  levels = c("All Sizes", "Large", "Small", "Very Small", "No Size Information")
 )
+
+
 
 # Label table
 n_labels <- summary_prop %>%
@@ -588,12 +603,12 @@ n_labels <- summary_prop %>%
   summarise(n_est = n(), .groups = "drop") %>%
   transmute(panel = as.character(establishment_size), n_est) %>%
   bind_rows(
-    tibble(panel = "Total", n_est = nrow(summary_prop))
+    tibble(panel = "All Sizes", n_est = nrow(summary_prop))
   )
 
 n_labels$panel <- factor(
   n_labels$panel,
-  levels = c("Total", "Large", "Small", "Very Small", NA)
+  levels = c("All Sizes", "Large", "Small", "Very Small", "No Size Information")
 )
 
 # Plot
@@ -602,19 +617,27 @@ graph_sample_size_long <<-
          aes(x = no_sample_test, fill = establishment_size)) +
 
   geom_histogram(
-    bins = 30,
+    bins = 60,
     color = "#FAFAFA",
-    alpha = 0.9) +
-
+    alpha = 0.9) + 
+  scale_fill_manual(
+  values = c(
+    "Large" = "#3594cc",
+    "Small" = "#ea801c",
+    "Very Small" = "#009E73",
+    "No Size Information" = "#999999"
+    ),
+  drop = FALSE
+  ) +
   scale_x_continuous(n.breaks = 10) +
 
   facet_wrap(~ panel, ncol = 1) +
 
   labs(
     fill = "Establishment Size",
-    title = "Distribution of establishment sample size for a 52-week moving window",
+    title = "Number of Samples in a 52-week Moving Window by Establishment Size",
     subtitle = "From 03/31/2024 to 03/29/2025",
-    x = "Sample size per establishment",
+    x = "Number of samples per establishment in a moving window",
     y = "Number of establishments",
     ) +
 
