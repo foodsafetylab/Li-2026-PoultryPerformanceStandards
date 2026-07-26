@@ -5,6 +5,7 @@ date: "2025-08-26"
 output: html_document
 ---
 
+### set up 
 ```{r setup, include=FALSE}
 rm(list = ls())
 library(anytime)
@@ -13,6 +14,8 @@ library(dplyr)
 library(openxlsx)
 ```
 
+
+### clean and format data 
 ```{r}
 ## pull up data files
 data2023<- read.csv("Raw Data/raw_poultry_sampling_data_fy2023.csv", header=TRUE)
@@ -127,10 +130,9 @@ data<-dplyr::select(data, establishment_id, establishment_number, establishment_
 ```
 
 
-
+### create functions for categorization
 ```{r}
-#######
-###create function for by moving windows or by number samples
+#------ moving windows function -----
 moving_window_per_establishment_result <- function(
   data, 
   date_start,
@@ -186,9 +188,7 @@ data$result[is.na(data$result)] <- "PASS"
     row_info <- est_data[1, ]
     min_date <- min(est_data$collection_date)
 
-    # -------------------------------
-    # BY-WEEK Moving WINDOW
-    # -------------------------------
+    # ------ by-week moving window ----------
     if (by_week) {
 
       start_date <- as.Date(date_start)
@@ -214,9 +214,7 @@ data$result[is.na(data$result)] <- "PASS"
         est_size_flag <- ifelse(total_samples_est >= size_adjust_1,"PASS", "FAIL")
 
         
-        #------------------------------
-        # Original Proposed prevalence-based
-        #-------------------------------
+      #------- FSIS Proposed prevalence-based ----------
         
         mw_results <- bind_rows(
           mw_results,
@@ -259,9 +257,7 @@ data$result[is.na(data$result)] <- "PASS"
         i <- i + 1
       }
 
-    # -------------------------------
-    # BY-SAMPLE (EXPANDING) WINDOW
-    # -------------------------------
+    # -------- by-sample moving window ---------
     } else {
 
       end_date   <- as.Date(date_end)
@@ -338,8 +334,7 @@ data$result[is.na(data$result)] <- "PASS"
 
 
 
-########## 
-## calculating percentages for the failed weeks
+#------ moving window summary -----
 summary_results <- function(mw_results) {
 
   summary <- data.frame()
@@ -399,7 +394,7 @@ summary_results <- function(mw_results) {
 }
 
 
-#######
+#----- categorization output -----
 cat_percent_results <- function(summary) {
   
   total_rw <- sum(summary$n_rw_morethan1_sample)
@@ -440,124 +435,37 @@ cat_percent_results <- function(summary) {
 
 ```
 
-
+### use functions to generate categorization results
 ```{r}
 
-mw_results_13<-moving_window_per_establishment_result(data, date_start ="2024-12-29", date_end ="2025-03-29",n_moving_window = 13, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 = NA, size_adjust_2 = NA, M_thres = 100)
-mw_results_13<- mw_results_13 %>% filter(est_size_flag == "PASS")
-
-mw_results_52<-moving_window_per_establishment_result(data, date_start ="2024-04-28", date_end ="2025-04-26",n_moving_window = 52, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
-mw_results_52<- mw_results_52 %>% filter(est_size_flag == "PASS")
-
-sample_results_13 <- moving_window_per_establishment_result(data, date_start = "2024-03-31", date_end = "2025-03-29", by_week = FALSE, number_sample = 13, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =3, size_adjust_2 = 13, M_thres = 100)
-
-sample_results_52 <- moving_window_per_establishment_result(data, date_start = "2024-03-31", date_end = "2025-03-29", by_week = FALSE, number_sample = 52, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
-
+#mw_results_13<-moving_window_per_establishment_result(data, date_start ="2024-12-29", date_end ="2025-03-29",n_moving_window = 13, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 = NA, size_adjust_2 = NA, M_thres = 100)
+#mw_results_13<- mw_results_13 %>% filter(est_size_flag == "PASS")
 
 mw_results_52<-moving_window_per_establishment_result(data, date_start ="2024-03-31", date_end ="2025-03-29",n_moving_window = 52, by_week = TRUE, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
 mw_results_52<- mw_results_52 %>% filter(est_size_flag == "PASS")
 
-```
+#sample_results_13 <- moving_window_per_establishment_result(data, date_start = "2024-03-31", date_end = "2025-03-29", by_week = FALSE, number_sample = 13, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =3, size_adjust_2 = 13, M_thres = 100)
+
+#sample_results_52 <- moving_window_per_establishment_result(data, date_start = "2024-03-31", date_end = "2025-03-29", by_week = FALSE, number_sample = 52, m_thres = "LOD" , m_cutoff = 7.7, size_adjust_1 =10, size_adjust_2 = 52, M_thres = 100)
 
 
-```{r}
-summary_13<-summary_results(mw_results = mw_results_13)
+#summary_13<-summary_results(mw_results = mw_results_13)
 summary_52<-summary_results(mw_results = mw_results_52)
-summary_sample_13<- summary_results(sample_results_13)
-summary_sample_52<- summary_results(sample_results_52)
+#summary_sample_13<- summary_results(sample_results_13)
+#summary_sample_52<- summary_results(sample_results_52)
 
-write.xlsx(summary_52, "Outputs/52weeks_result.xlsx")
+#write.xlsx(summary_52, "Outputs/52weeks_result.xlsx")
 ```
 
 ### Print results for table 
 ```{r}
-cat_percent_results(summary_13)
+#cat_percent_results(summary_13)
 cat_percent_results(summary_52)
-cat_percent_results(summary_sample_13)
-cat_percent_results(summary_sample_52)
+#cat_percent_results(summary_sample_13)
+#cat_percent_results(summary_sample_52)
 ```
 
-```{r}
-sum(mw_results_52$mw_category_FSIS == 1 & mw_results_52$mw_category_adjust ==3)
-
-table(mw_results_52$mw_category_FSIS)
-```
-
-
-```{r}
-library(ggplot2)
-
-sample_size_hist<- function(summary, x_variable, target_1, target_2, title, subtitle, subtitle_text_byEst, x_label, color){
-summary_prop<<- summary %>% select(establishment_id, number_wks, number_days, no_sample_test, no_sample_m_fail, no_sample_M_fail, per_sample_m_fail,per_sample_M_fail,n_rw_morethan1_sample, establishment_size)
-
-title_text <- paste0(title)
-subtitle_text <- paste0(subtitle)
-subtitle_text_byEst <- paste0(subtitle_text_byEst)
-x_axis_text <- paste0(x_label)
-fill_color <- color
-
-###create the histogram for sample size among 460 establishments 
-(graph_sample_size <<- ggplot(summary_prop, aes(x = {{x_variable}})) +
-  geom_histogram(
-    bins = 30,
-    color = "#FAFAFA",
-    fill = fill_color,
-    alpha = 0.9
-  ) +
-  scale_x_continuous(n.breaks = 15)+
-  labs(
-    title = title_text,
-    subtitle = subtitle_text,
-    x = x_axis_text,
-    y = paste0("Number of establishments, n=", sum(summary_prop$n_rw_morethan1_sample))
-  ) +
-  #geom_vline(xintercept = target_1, linetype = "dashed", color = "red", linewidth = 0.6) +
-  #geom_vline(xintercept = target_2, linetype = "dashed", color = "black", linewidth = 0.6) +
-  theme_classic(base_size = 14) +
-  theme(
-    axis.text = element_text(color = "#555555"),
-    plot.title = element_text(face = "bold", size = 16)
-  ))
-
-
-####create the sample size by establishment size
-n_labels <- summary_prop %>%
-  group_by(establishment_size) %>%
-  summarise(n_est = n())
-
-(graph_sample_size_byEstSize<<-ggplot(summary_prop, aes(x = {{x_variable}})) +
-  geom_histogram(
-    bins = 50,
-    fill = fill_color,
-    alpha = 0.9
-  ) +
-  scale_x_continuous(n.breaks = 10) +
-  scale_y_continuous(n.breaks = 10) +  
-  labs(
-    title = title_text,
-    subtitle = subtitle_text_byEst,
-    x = x_axis_text,
-    y = paste0("Number of establishments, n=", sum(summary_prop$n_rw_morethan1_sample))
-  ) +
-  facet_wrap(~ establishment_size, nrow = 1) + 
-  geom_text(
-    data = n_labels,
-    aes(x = -Inf, y = Inf, label = paste0("n = ", n_est)),
-    hjust = -0.1, vjust = 1.2,
-    inherit.aes = FALSE
-  ) +
-  #geom_vline(xintercept = target_1, linetype = "dashed", color = "red", linewidth = 0.6) +
-  #geom_vline(xintercept = target_2, linetype = "dashed", color = "black", linewidth = 0.6) +
-  theme_classic(base_size = 14) +
-  theme(
-    axis.text = element_text(color = "#555555"),
-    plot.title = element_text(face = "bold", size = 16)
-  ))
-
-
-}
-```
-
+### generate sample size histgram (vertical)
 ```{r}
 library(dplyr)
 library(ggplot2)
@@ -664,9 +572,84 @@ print(graph_sample_size_long)
 
 sample_size_hist(summary = summary_52)
 
-ggsave("graphs/histogram_number_sample_52_long.png", graph_sample_size_long, width =10, height = 15)
+#ggsave("graphs/histogram_number_sample_52_long.png", graph_sample_size_long, width =10, height = 15)
 ```
 
+
+### generate sample size histgram (horizontal)
+```{r}
+library(ggplot2)
+
+sample_size_hist<- function(summary, x_variable, target_1, target_2, title, subtitle, subtitle_text_byEst, x_label, color){
+summary_prop<<- summary %>% select(establishment_id, number_wks, number_days, no_sample_test, no_sample_m_fail, no_sample_M_fail, per_sample_m_fail,per_sample_M_fail,n_rw_morethan1_sample, establishment_size)
+
+title_text <- paste0(title)
+subtitle_text <- paste0(subtitle)
+subtitle_text_byEst <- paste0(subtitle_text_byEst)
+x_axis_text <- paste0(x_label)
+fill_color <- color
+
+###create the histogram for sample size among 460 establishments 
+(graph_sample_size <<- ggplot(summary_prop, aes(x = {{x_variable}})) +
+  geom_histogram(
+    bins = 30,
+    color = "#FAFAFA",
+    fill = fill_color,
+    alpha = 0.9
+  ) +
+  scale_x_continuous(n.breaks = 15)+
+  labs(
+    title = title_text,
+    subtitle = subtitle_text,
+    x = x_axis_text,
+    y = paste0("Number of establishments, n=", sum(summary_prop$n_rw_morethan1_sample))
+  ) +
+  #geom_vline(xintercept = target_1, linetype = "dashed", color = "red", linewidth = 0.6) +
+  #geom_vline(xintercept = target_2, linetype = "dashed", color = "black", linewidth = 0.6) +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text = element_text(color = "#555555"),
+    plot.title = element_text(face = "bold", size = 16)
+  ))
+
+
+####create the sample size by establishment size
+n_labels <- summary_prop %>%
+  group_by(establishment_size) %>%
+  summarise(n_est = n())
+
+(graph_sample_size_byEstSize<<-ggplot(summary_prop, aes(x = {{x_variable}})) +
+  geom_histogram(
+    bins = 50,
+    fill = fill_color,
+    alpha = 0.9
+  ) +
+  scale_x_continuous(n.breaks = 10) +
+  scale_y_continuous(n.breaks = 10) +  
+  labs(
+    title = title_text,
+    subtitle = subtitle_text_byEst,
+    x = x_axis_text,
+    y = paste0("Number of establishments, n=", sum(summary_prop$n_rw_morethan1_sample))
+  ) +
+  facet_wrap(~ establishment_size, nrow = 1) + 
+  geom_text(
+    data = n_labels,
+    aes(x = -Inf, y = Inf, label = paste0("n = ", n_est)),
+    hjust = -0.1, vjust = 1.2,
+    inherit.aes = FALSE
+  ) +
+  #geom_vline(xintercept = target_1, linetype = "dashed", color = "red", linewidth = 0.6) +
+  #geom_vline(xintercept = target_2, linetype = "dashed", color = "black", linewidth = 0.6) +
+  theme_classic(base_size = 14) +
+  theme(
+    axis.text = element_text(color = "#555555"),
+    plot.title = element_text(face = "bold", size = 16)
+  ))
+
+
+}
+```
 
 ```{r}
 sample_size_hist(summary_52, no_sample_test, NA, NA, title = "Distribution of establishment sample size for a 52-week moving window from 03/31/2024 to 03/29/2025", subtitle = "(i) Establishment sample size across all establishments", subtitle_text_byEst = "(ii) Establishment sample size by establishment size" , x_label = "Number of samples", color = "#A6CEE3")
@@ -678,8 +661,8 @@ sample_size_hist(summary_sample_13, number_wks, 52, 13, title = "Number of weeks
 graph_sample_size
 graph_sample_size_byEstSize
 
-ggsave("graphs/histogram_number_sample_52.png", graph_sample_size, width =15, height = 5, dpi = 300)
-ggsave("graphs/histogram_number_sample_52_byEstSize.png", graph_sample_size_byEstSize, width =15, height = 5, dpi = 300)
+#ggsave("graphs/histogram_number_sample_52.png", graph_sample_size, width =15, height = 5, dpi = 300)
+#ggsave("graphs/histogram_number_sample_52_byEstSize.png", graph_sample_size_byEstSize, width =15, height = 5, dpi = 300)
 
 sum(summary_prop$establishment_size =="Small", na.rm = TRUE)
 sum(summary_prop$establishment_size =="Large"&summary_prop$no_sample_test<10, na.rm = TRUE)
