@@ -1,4 +1,4 @@
-# the-template-repo
+# A Proof of Concept for Incorporating *Salmonella* Concentration as a Performance Metric for Poultry Performance Standards
 
 ## Overview
 *Salmonella* prevalence in poultry products has decreased since the United States Department of Agriculture's Food Safety and Inspection Service implemented prevalence-based performance standards. However, much human salmonellosis is still attributed to poultry, with higher public health risk associated with higher concentration contamination. This study proposes logic for incorporating concentration metrics into poultry *Salmonella* performance standards to incentivize reduction of more risky, high-concentration contamination. Under the conceptual concentration-based performance standards, an establishment is: Category 1 when *Salmonella* prevalence does not exceed a threshold and no samples exceed a high-concentration threshold in a 52-week window; Category 2 when *Salmonella* prevalence exceeds a threshold and no samples exceed a high-concentration threshold; and Category 3 when one or more samples exceed a high-concentration threshold. To explore if such a standard could plausibly protect public health, we assumed a simple industry response and used a published risk assessment to estimate potential public health gains. We calculate establishment categorizations under this concentration-based performance standard, using FSIS laboratory sampling data from 2024 to 2025 for chicken parts. We assumed industry performance improvement by shrinking the standard deviation in *Salmonella* concentration to halve the proportion of Category 3 establishments. Risk assessment estimates an approximate 50% decrease in salmonellosis risk from this response. This study provides a proof-of-concept for incorporating concentration into *Salmonella* performance standards and evaluating potential public health benefits. Future studies are needed to explore a wider range of thresholds with more sophisticated models of industry response to explore more effective concentration-based performance standards for poultry. 
@@ -6,12 +6,11 @@
 ## Usage
 ### Setup
 - **Raw data** was extracted from USDA-FSIS HACCP verification from [FSIS Laboratory Sampling Data Webpage](https://www.fsis.usda.gov/news-events/publications/raw-poultry-sampling) accessed April, 2026. Raw data can be found [here](/raw_data). 
-- [analysis](/analysis) include the code for categorizing establishments under different [performance standards](/analysis/performance_stds_categorization.rmd), [distribution fitting](analysis/fitting_distribution.rmd), and quantitative microbial risk assessment [(QMRA)](analysis/QMRA.rmd).
-- [outputs](/outputs) include the outputs from QMRA.
+- [analysis](/analysis) include the code for categorizing establishments under different [performance standards](/analysis/performance_stds_categorization.Rmd), [distribution fitting](analysis/fitting_distribution.Rmd), and quantitative microbial risk assessment [(QMRA)](analysis/QMRA.Rmd).
 
 
 ### Running
-Please refer to the annotations in RMD files to run the code. 
+Please refer to the annotations in Rmd files to run the code. 
 
 
 ## Authors
