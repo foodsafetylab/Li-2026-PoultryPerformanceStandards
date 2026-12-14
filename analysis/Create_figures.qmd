@@ -1,0 +1,454 @@
+---
+title: "Create Figure for performance standard paper"
+format: html
+---
+
+```{r Figure 4}
+## -----------------------------------------------------------------------------
+
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+
+## --- SOP constants ------------------------------------------------------------
+BASE_PT <- 7            # SOP floor is 7 pt (was 9 at double-column width)
+TAG_PT  <- 8            # panel letters, bold
+LINE_PT <- 0.3          # SOP floor is 0.3-0.35 pt
+W_MM    <- 90           # single column (was 165, double column)
+H_MM    <- 150          # SOP 2.2: must stay <= 240 mm
+FONT    <- "Helvetica"
+gpt     <- function(pt) pt / .pt    # ggplot geom_text size is mm, not pt
+
+theme_jfp <- theme_classic(base_size = BASE_PT, base_family = FONT) +
+  theme(
+    text              = element_text(colour = "black"),
+    axis.text         = element_text(size = BASE_PT, colour = "black"),
+    axis.title        = element_text(size = BASE_PT, colour = "black"),
+    axis.line         = element_line(linewidth = LINE_PT, colour = "black"),
+    axis.ticks        = element_line(linewidth = LINE_PT, colour = "black"),
+    axis.ticks.length = unit(0.9, "mm"),
+    panel.grid        = element_line(linewidth = 0.25, colour = "grey90"),
+    panel.grid.minor  = element_blank(),
+    panel.spacing.y   = unit(2, "mm"),
+    strip.background  = element_blank(),
+    strip.text        = element_text(size = BASE_PT, face = "bold", hjust = 0,
+                                     margin = margin(b = 0.8, unit = "mm")),
+    plot.title        = element_text(size = BASE_PT, face = "bold", hjust = 0,
+                                     margin = margin(b = 1.2, unit = "mm")),
+    legend.text       = element_text(size = BASE_PT),
+    legend.title      = element_text(size = BASE_PT),
+    legend.key.size   = unit(3, "mm"),
+    legend.margin     = margin(0, 0, 0, 0),
+    legend.box.spacing = unit(1.5, "mm"),
+    plot.margin       = margin(1, 1, 1, 1, "mm")
+  )
+
+
+## the two decision thresholds drawn on the scatter panels
+M_CUT    <- 7.7         # "m" cutoff, conceptual concentration-based standard
+FSIS_CUT <- 15.4        # maximum allowable percent positive, current FSIS standard
+
+## --- 0. get mw_results_52 -----------------------------------------------------
+## Reused if already in the environment (e.g. you ran the Rmd). It must NOT have
+## been filtered to est_size_flag == "PASS", or the grey points will be missing.
+if (!exists("mw_results_52")) {
+  mw52_rds <- Sys.getenv("MW52_RDS", unset = "mw_results_52_all.rds")
+  stopifnot(file.exists(mw52_rds))
+  mw_results_52 <- readRDS(mw52_rds)
+}
+
+## Colour carries the conceptual concentration-based category, shape carries the
+## category the same establishment-window receives under the current FSIS
+## standard. A point whose colour and shape disagree is one the two standards
+## classify differently -- which is the comparison the figure exists to make.
+CLASS_LEVELS <- c("Category 1", "Category 2", "Category 3", "Fewer than 10 samples")
+class_colour <- c("Category 1" = "#3F7F63", "Category 2" = "#E08A3C",
+                  "Category 3" = "#B33B2B", "Fewer than 10 samples" = "grey60")
+class_shape  <- c("Category 1" = 15, "Category 2" = 17,
+                  "Category 3" = 19)
+CAT_LEVELS  <- CLASS_LEVELS[1:3]
+SIZE_LEVELS <- c("Large", "Small", "Very Small")
+ROW_LEVELS  <- c("All establishments", SIZE_LEVELS)
+
+## --- 1. window-level data -----------------------------------------------------
+## Establishments with no size recorded in the MPI directory are excluded, so
+## every panel -- the pooled one included -- rests on the same denominator.
+mw <- mw_results_52 %>%
+  ## %in% also drops the MPI directory's "N / A" and "" sizes, which !is.na() let through
+  filter(total_samples_est_sample > 0, establishment_size %in% SIZE_LEVELS) %>%
+  mutate(
+    establishment_size = factor(establishment_size, levels = SIZE_LEVELS),
+    category      = factor(paste("Category", mw_category_adjust),  levels = CAT_LEVELS),
+    category_FSIS = factor(paste("Category", mw_category_FSIS),    levels = CAT_LEVELS),
+    under10       = total_samples_est_sample < 10,
+    ## establishments below the minimum are marked by grey alone; they keep the
+    ## shape of their FSIS category so the shape scale means one thing only
+    colour_class = factor(ifelse(under10, "Fewer than 10 samples",
+                                 as.character(category)), levels = CLASS_LEVELS),
+    shape_class  = category_FSIS
+  )
+if (any(is.na(mw$shape_class)))
+  message(sum(is.na(mw$shape_class)), " window(s) have no mw_category_FSIS and ",
+          "will not be drawn; give them a category or they drop out of panel A.")
+
+## One faceted scatter rather than two patched plots: the pooled panel and the
+## three size panels then share a single y axis and sit on a common grid, with
+## no seam between them.
+scat <- bind_rows(
+  mw %>% mutate(panel = "All establishments"),
+  mw %>% mutate(panel = as.character(establishment_size))
+) %>% mutate(panel = factor(panel, levels = ROW_LEVELS))
+
+## collapse exactly-overlapping points so the size aesthetic means something
+scat_pts <- count(scat, panel, total_samples_est_sample, m_fail_percentage_adjust,
+                  colour_class, shape_class, name = "n")
+
+## --- 2. shared theme (SOP 2.3) ------------------------------------------------
+
+## Two horizontal cutoffs: the m cutoff of the conceptual standard, and the
+## maximum allowable percent positive that defines Category 3 under the current
+## FSIS standard. Different line types so they survive greyscale.
+ref_lines <- list(
+  geom_vline(xintercept = c(10, 52), linetype = "dashed",
+             colour = "grey70", linewidth = LINE_PT),
+  geom_hline(yintercept = M_CUT, linetype = "dotted",
+             colour = "grey25", linewidth = LINE_PT),
+  geom_hline(yintercept = FSIS_CUT, linetype = "longdash",
+             colour = "grey25", linewidth = LINE_PT)
+)
+
+## --- 3. (A) scatter, four facets, one shared y axis ---------------------------
+## the sample-count bands are labelled once, in the top facet only
+tags_A <- data.frame(
+  panel = factor("All establishments", levels = ROW_LEVELS),
+  x = c(4.5, 31, 56.5), y = 73,
+  ## "52 or more" no longer fits; plotmath draws a real "\u2265" in the PDF
+  ## (a typed "\u2265" comes out as ">=" from R's pdf device)
+  label = c("'<10'", "'10 to 51'", "''>=52")
+)
+
+short_cat <- function(x) sub("Fewer than 10 samples", "<10 samples",
+                             sub("^Category ", "", x))
+
+p_scat <- ggplot(scat_pts, aes(total_samples_est_sample, m_fail_percentage_adjust,
+                               size = n, colour = colour_class, 
+                               shape = shape_class
+                               )) +
+  ref_lines +
+  geom_point(alpha = 0.8) +
+  geom_text(data = tags_A, aes(x, y, label = label), inherit.aes = FALSE, parse = TRUE,
+            size = gpt(BASE_PT), family = FONT, colour = "grey40") +
+  facet_wrap(~ panel, ncol = 1) +
+  scale_size(range = c(1, 3.4), breaks = c(1, 5, 10),
+             name = "Establishments per point") +
+  ## short legend keys ("1", "2", "3"): the legend titles already say "category",
+  ## and the full words run past the edge of a 90 mm figure
+  scale_colour_manual(values = class_colour, drop = FALSE, labels = short_cat,
+                      name = "Concentration-based category") +
+  scale_shape_manual(values = class_shape[CAT_LEVELS], drop = FALSE, labels = short_cat,
+                    name = "Prevalence-based category") +
+  scale_x_continuous(breaks = seq(0, 60, 10), limits = c(-1, 64), expand = c(0, 0)) +
+  scale_y_continuous(breaks = c(0, M_CUT, FSIS_CUT, 40, 60),
+                     labels = c("0", "7.7", "15.4", "40", "60"),
+                     limits = c(-3, 76), expand = c(0, 0)) +
+  labs(x = "Samples collected per establishment\nin the window (n)",
+       y = "Percentage of collected samples tested positive (percent positive %)") +
+  guides(colour = guide_legend(order = 1,
+                               override.aes = list(shape = 16, size = 2, alpha = 1)),
+         shape  = guide_legend(order = 2,
+                               override.aes = list(colour = "grey30", size = 2, alpha = 1)),
+         size   = guide_legend(order = 3)) +
+  theme_jfp
+
+## --- 4. (B, C) composition bars ------------------------------------------------
+## One column per standard, same rows and same scales, so the two read as a
+## comparison. Each bar is one category; the grey top segment is the share of
+## that category built on fewer than 10 samples.
+bar_data <- function(catcol) {
+  bind_rows(mw, mw %>% mutate(establishment_size = "All establishments")) %>%
+    mutate(group = factor(as.character(establishment_size), levels = ROW_LEVELS),
+           cat   = .data[[catcol]]) %>%
+    filter(!is.na(cat)) %>%
+    count(group, cat, under10, name = "k") %>%
+    group_by(group) %>%
+    mutate(prop = k / sum(k),
+           ## the share of each category built on fewer than 10 samples is drawn
+           ## in the same grey used for those points in panel A
+           fill_class = factor(ifelse(under10, "Fewer than 10 samples",
+                                      as.character(cat)), levels = CLASS_LEVELS)) %>%
+    group_by(group, cat) %>%
+    arrange(under10, .by_group = TRUE) %>%
+    mutate(hi = cumsum(prop), lo = hi - prop) %>%
+    ungroup()
+}
+
+make_bar <- function(catcol, ttl, show_y) {
+  seg <- bar_data(catcol)
+  lab <- seg %>% group_by(group, cat) %>%
+    summarise(prop = sum(prop), .groups = "drop")
+
+  p <- ggplot(seg, aes(x = cat)) +
+    geom_rect(aes(xmin = as.numeric(cat) - 0.4,
+                  xmax = as.numeric(cat) + 0.4,
+                  ymin = lo, ymax = hi, fill = fill_class),
+              colour = "white", linewidth = 0.3) +
+    geom_text(data = lab,
+              aes(x = cat, y = prop,
+                  label = scales::number(100 * prop, accuracy = 1)),
+              vjust = -0.5, size = gpt(BASE_PT), family = FONT) +
+    facet_wrap(~ group, ncol = 1) +
+    scale_x_discrete(labels = c("1", "2", "3")) +
+    scale_y_continuous(labels = scales::percent_format(accuracy = 1),
+                       breaks = c(0, 0.4, 0.8), limits = c(0, 1.02),
+                       expand = expansion(mult = c(0, 0.1))) +
+    scale_fill_manual(values = class_colour, guide = "none", drop = FALSE) +
+    ggtitle(ttl) +
+    labs(x = "Category",
+         y = if (show_y)
+               "Proportion of establishments (%); grey = fewer than 10 samples" else NULL) +
+    theme_jfp +
+    theme(legend.position = "none",
+          plot.title = element_text(face = "plain", hjust = 0.5))
+
+  ## the row names are on the scatter to the left; keep the strip's space so the
+  ## rows stay aligned, but do not print the names again in these narrow panels
+  p <- p + theme(strip.text = element_text(colour = "transparent"))
+
+  if (!show_y)
+    p <- p + theme(
+                   axis.text.y  = element_blank(),
+                   axis.ticks.y = element_blank())
+  p
+}
+
+p_bar_conc <- make_bar("category",      "Concentration-\nbased", show_y = FALSE)
+p_bar_fsis <- make_bar("category_FSIS", "Prevalence-\nbased",    show_y = TRUE)
+
+## --- 5. compose ---------------------------------------------------------------
+fig <- (p_scat |  p_bar_fsis | p_bar_conc) +
+  plot_layout(widths = c(2.2, 1, 1), guides = "collect") +
+  plot_annotation() &
+  theme(legend.position = "bottom", legend.box = "vertical",
+        legend.box.just = "left", legend.spacing.y = unit(0.5, "mm"),
+        plot.tag = element_text(size = TAG_PT, face = "bold", family = FONT))
+
+fig
+```
+
+
+```{r}
+## --- export ----------------------------------------------------------------
+## Timestamped so a re-run never silently overwrites the version you last looked
+## at, and so the file name says when the figure was made.
+dir.create("figures", showWarnings = FALSE)
+stamp    <- format(Sys.time(), "%Y-%m-%d_%H%M")
+pdf_path <- file.path("figures", paste0("3_Figure4_Establishment_bysize", stamp, ".jpg"))
+
+ggsave(pdf_path, fig, width = W_MM, height = H_MM, units = "mm")
+```
+
+
+```{r}
+## --- SOP constants --------------------------------------------------------
+BASE_PT <- 7            # SOP floor is 7 pt (was 8 at double-column width)
+TAG_PT  <- 8            # panel letters, bold
+LINE_PT <- 0.3          # SOP floor is 0.3-0.35 pt
+W_MM    <- 90           # single column (was 165, double column)
+H_MM    <- 110          # SOP 2.2: must stay <= 240 mm
+FONT    <- "Helvetica"
+gpt     <- function(pt) pt / .pt    # ggplot geom_text size is mm, not pt
+
+theme_jfp <- theme_classic(base_size = BASE_PT, base_family = FONT) +
+  theme(
+    text              = element_text(colour = "black"),
+    axis.text         = element_text(size = BASE_PT, colour = "black"),
+    axis.title        = element_text(size = BASE_PT, colour = "black"),
+    axis.line         = element_line(linewidth = LINE_PT, colour = "black"),
+    axis.ticks        = element_line(linewidth = LINE_PT, colour = "black"),
+    axis.ticks.length = unit(0.9, "mm"),
+    panel.grid        = element_line(linewidth = 0.25, colour = "grey90"),
+    panel.grid.minor  = element_blank(),
+    legend.text       = element_text(size = BASE_PT),
+    legend.title      = element_text(size = BASE_PT),
+    legend.key.size   = unit(3, "mm"),
+    legend.margin     = margin(0, 0, 0, 0),
+    legend.box.spacing = unit(1.5, "mm"),
+    plot.title        = element_text(size = BASE_PT, hjust = 0),
+    plot.title.position = "plot",
+    plot.margin       = margin(1, 1, 1, 1, "mm")
+  )
+
+## --- data setup ---------------------------------------------------------------
+LEV_LEVELS <- c("Decreasing standard deviation", "Decreasing mean",
+                "Changing shape")
+
+## Color ramps: light to dark to show reduction magnitude
+ramp <- list(
+  "Decreasing standard deviation" = colorRampPalette(c("#1b6ca8", "#9ecae1"))(5),
+  "Decreasing mean"               = colorRampPalette(c("#c1571f", "#fdae6b"))(5),
+  "Changing shape"                = colorRampPalette(c("#0f6b6b", "#a1d99b"))(5)
+)
+TARGETS <- c("-10%", "-30%", "-50%", "-70%", "-90%")
+
+lev_shape  <- c("Decreasing standard deviation" = 16,
+                "Decreasing mean"               = 15,
+                "Changing shape"                = 17)
+
+## --- load scenario data -------------------------------------------------------
+d<-read.csv("outputs/FINAL_scenario_comparison.csv")%>%
+  mutate(lever = factor(case_when(
+    lever == "A_sd_only" ~ "Decreasing standard deviation",
+    lever == "B_mean_only" ~ "Decreasing mean",
+    lever == "C_both" ~ "Changing shape",
+    TRUE ~ as.character(lever)
+  ), levels = LEV_LEVELS))
+
+base <- d[d$scenario_id == "S00", ]
+## a strictly proportional response loses all risk at a 100% reduction
+slope <- -base$illness_per_million_servings / 100
+
+## Prepare points for scatter plot with matching colors
+pts <- d %>%
+  filter(scenario_id != "S00") %>%
+  mutate(target = factor(reduction, levels = TARGETS),
+         reduction = as.numeric(gsub("[-%]", "", target)),
+         ## Dodge points by lever for visibility
+         x = reduction + c("Decreasing standard deviation" = -2.4,
+                           "Decreasing mean"               =  0.0,
+                           "Changing shape"                =  2.4)[as.character(lever)],
+         ## Assign color based on lever and reduction target
+         colour = mapply(function(l, t) ramp[[as.character(l)]][match(t, TARGETS)],
+                         lever, target))
+
+## --- LEFT PLOT: Scatter of reduction scenarios ----------------------------
+## Map 50% reduction color to lever type for legend
+legend_50pct <- c("Decreasing standard deviation" = ramp[["Decreasing standard deviation"]][3],
+                  "Decreasing mean"               = ramp[["Decreasing mean"]][3],
+                  "Changing shape"                = ramp[["Changing shape"]][3])
+
+
+p_1 <- ggplot(pts, aes(x, illness_per_million_servings, colour = colour, shape = lever)) +
+  geom_abline(intercept = base$illness_per_million_servings, slope = slope,
+              linetype = "dashed", colour = "grey45", linewidth = LINE_PT) +
+  geom_errorbar(aes(ymin = ill_per_million_lo, ymax = ill_per_million_hi), width = 2,
+                linewidth = LINE_PT) +
+  geom_point(size = 1.4) +
+  geom_segment(data = base,
+               aes(x = 0, xend = 0, y = ill_per_million_lo, yend = ill_per_million_hi),
+               inherit.aes = FALSE, colour = "black", linewidth = LINE_PT) +
+  geom_segment(data = base,
+               aes(x = -1, xend = 1, y = ill_per_million_lo, yend = ill_per_million_lo),
+               inherit.aes = FALSE, colour = "black", linewidth = LINE_PT) +
+  geom_segment(data = base,
+               aes(x = -1, xend = 1, y = ill_per_million_hi, yend = ill_per_million_hi),
+               inherit.aes = FALSE, colour = "black", linewidth = LINE_PT) +
+  geom_point(data = base,
+             aes(x = 0, y = illness_per_million_servings),
+             inherit.aes = FALSE, shape = 18, size = 2, colour = "black") +
+  ## beside the top of its own error bar, clear of the 10% bars
+  annotate("text", x = 2, y = base$ill_per_million_hi,
+           label = "Baseline", hjust = 0, vjust = 0.5,
+           size = gpt(BASE_PT), family = FONT) +
+  scale_colour_identity() +
+  scale_shape_manual(values = lev_shape, name = NULL, drop = FALSE,
+                     guide = guide_legend(
+                       override.aes = list(
+                         colour = legend_50pct[levels(pts$lever)]
+                       ), nrow = 2, byrow = TRUE)) +
+  scale_x_continuous(limits = c(-3, 97),
+                     breaks = c(0, 10, 30, 50, 70, 90),
+                     ## "0" is left blank: it collides with "-10%" at this width,
+                     ## and the baseline point at 0 is labelled
+                     labels = c("", "-10%", "-30%", "-50%", "-70%", "-90%"),
+                     expand = c(0, 0)) +
+  scale_y_continuous(limits = c(0, 3.6),
+                     breaks = seq(0, 3.5, 0.5),
+                     expand = c(0, 0)) +
+  labs(x = "Percent reduction in\nCategory 3 establishments",
+       y = "Modeled average salmonellosis per million servings") +
+  theme_jfp +
+  theme(legend.position = "bottom",
+        legend.box = "horizontal")
+
+## --- RIGHT PLOT: Distribution curves ----------------------------------------
+LOD  <- log10(1/30)      # 0.03 CFU/mL rinsate
+MCUT <- log10(100)       # high-concentration threshold
+
+## Prepare distribution curves
+pars <- d %>%
+  filter(scenario_id != "S00") %>%
+  mutate(target = factor(reduction, levels = TARGETS),
+         colour = mapply(function(l, t) ramp[[as.character(l)]][match(t, TARGETS)],
+                         lever, target))
+
+grid <- seq(-15, 5, length.out = 900)
+
+## Scenario curves
+curves <- pars %>%
+  rowwise() %>%
+  do(data.frame(lever = .$lever, target = .$reduction, colour = .$colour,
+                x = grid, y = dnorm(grid, .$mean_log10, .$sd_log10))) %>%
+  ungroup()
+
+## Baseline curves (same for all panels)
+base_curves <- do.call(rbind, lapply(LEV_LEVELS, function(l)
+  data.frame(lever = factor(l, levels = LEV_LEVELS),
+             x = grid, y = dnorm(grid, base$mean_log10, base$sd_log10))))
+
+## Function to create distribution panels
+make_panel <- function(lev, show_x, show_y) {
+  ggplot(curves %>% filter(lever == lev),
+         aes(x, y, colour = colour, group = target)) +
+    geom_vline(xintercept = LOD,  linetype = "dotted",
+               colour = "grey35", linewidth = LINE_PT) +
+    geom_vline(xintercept = MCUT, linetype = "longdash",
+               colour = "grey35", linewidth = LINE_PT) +
+    ## Baseline first, so scenario curves sit on top
+    geom_line(data = base_curves %>% filter(lever == lev), aes(x, y),
+              inherit.aes = FALSE, colour = "black", linewidth = 0.55) +
+    geom_line(linewidth = 0.5) +
+    scale_colour_identity() +
+    scale_x_continuous(limits = c(-14.5, 4.6), breaks = seq(-12, 4, 4),
+                       expand = c(0, 0)) +
+    scale_y_continuous(limits = c(0, 0.26), breaks = seq(0, 0.25, 0.05),
+                       expand = c(0, 0)) +
+    ggtitle(lev) +
+    labs(x = if (show_x)
+               ## two lines: on one line it is wider than the panel at 90 mm
+               expression(atop(displaystyle(paste(italic(Salmonella), " concentration")),
+                               displaystyle(paste("(", log[10], " CFU/mL rinsate)")))) else NULL,
+         y = if (show_y) "Probability density" else NULL) +
+    theme_jfp +
+    theme(legend.position = "none")
+}
+
+p_2 <- (make_panel(LEV_LEVELS[1], show_x = FALSE, show_y = FALSE) /
+        make_panel(LEV_LEVELS[2], show_x = FALSE, show_y = TRUE)  /
+        make_panel(LEV_LEVELS[3], show_x = TRUE,  show_y = FALSE)) +
+  plot_annotation(
+    caption = "Black = baseline distribution. Light to dark = 10, 30, 50, 70, 90% reduction in Category 3.",
+    theme = theme(plot.caption = element_text(size = BASE_PT - 0.5, hjust = 0,
+                                              colour = "grey25", family = FONT,
+                                              margin = margin(t = 1.5, unit = "mm"))))
+
+## --- COMBINE PLOTS --------------------------------------------------------
+p_scenario <- (p_1 | p_2) +
+  plot_layout(guides = "collect") +
+  plot_annotation(theme = theme(
+    legend.position = "bottom",
+    legend.box = "horizontal"
+  ))
+
+p_scenario
+
+```
+
+```{r}
+## --- SAVE ---------------------------------------------------------------
+dir.create("figures", showWarnings = FALSE)
+stamp <- format(Sys.time(), "%Y-%m-%d_%H%M")
+out   <- file.path("figures", paste0("3_Figure3_scenarios_", stamp, ".jpg"))
+ggsave(out, p_scenario, width = W_MM, height = H_MM, units = "mm")
+
+```
+
