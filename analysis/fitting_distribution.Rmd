@@ -228,286 +228,149 @@ sum(subset_data$salmonella_quantitative_cfu_ml>100, na.rm = TRUE)/nrow(subset_da
 fitted_count_parts(-5.024754, 2.556531)
 ```
 
-### from level distribution to proportion in MW
-```{r}
-###get the subset data for probability estimation 
-summary_prop<- summary_52 %>% dplyr::select(establishment_id, number_wks, no_sample_test, no_sample_m_fail, no_sample_M_fail, per_sample_m_fail,per_sample_M_fail,n_rw_morethan1_sample)
-
-n_sample <- 14870
-sample_greater_lod <- 1225
-sample_greater_100 <- 31
-(prop_100_obs <- sample_greater_100/n_sample)
-(prop_lod_obs <- sample_greater_lod/n_sample)
-(prop_100_fit <- 1 - pnorm(log10(100), fsis_haccp_2024_fit$estimate[1], fsis_haccp_2024_fit$estimate[2], TRUE))
-(prop_lod_fit <- 1 - pnorm(log10(1/30), fsis_haccp_2024_fit$estimate[1], fsis_haccp_2024_fit$estimate[2], TRUE))
-
-prop_100_fit_new<-(1 - pnorm(log10(100), -5.024754, 2.556531, TRUE))
-prop_lod_fit_new<-(1 - pnorm(log10(1/30), -5.024754, 2.556531, TRUE))
 
 
-summary_prop$P_at_least_1_test_M_fail <- pbinom(0, summary_prop$no_sample_test, prop_100_obs, lower.tail = FALSE)
-mean(summary_prop$P_at_least_1_test_M_fail)
-
-
-### Calculate the predicted percentage of Cat 3 
-summary_prop$P_at_least_1_test_M_fail_fit <- pbinom(0, summary_prop$no_sample_test, prop_100_fit, lower.tail = FALSE) # similar to this calculation: 
-mean(summary_prop$P_at_least_1_test_M_fail_fit)
-
-
-### Calculate the predicted percentage of Cat 2 without adjustment 
-summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit <- pbinom(floor(summary_prop$no_sample_test*0.077), summary_prop$no_sample_test, prop_lod_fit, lower.tail = FALSE)
-mean(summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit)
-
-
-for (i in 1:nrow(summary_prop)) {
-if(summary_prop$no_sample_test[i]>=52){
-  summary_prop$P_at_least_7.7per_test_m_fail_adjusted[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077), summary_prop$no_sample_test[i], prop_lod_obs, lower.tail = FALSE)
-}else if(summary_prop$no_sample_test[i]<52){
-    summary_prop$P_at_least_7.7per_test_m_fail_adjusted[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077+1), summary_prop$no_sample_test[i], prop_lod_obs, lower.tail = FALSE)
-}
-}
-mean(summary_prop$P_at_least_7.7per_test_m_fail_adjusted)
-
-
-### Calculate the predicted percentage of Cat 2 with adjustment 
-for (i in 1:nrow(summary_prop)) {
-if(summary_prop$no_sample_test[i]>=52){
-  summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077), summary_prop$no_sample_test[i], prop_lod_fit, lower.tail = FALSE)
-}else if(summary_prop$no_sample_test[i]<52){
-    summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077+1), summary_prop$no_sample_test[i], prop_lod_fit, lower.tail = FALSE)
-}
-}
-mean(summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit)
-
-
-#write.xlsx(summary_prop, "outputs/probability_outputs.xlsx")
-
-
-```
-
-
-
-```{r}
-###get the new prevalence (for Salmonella mean and sd) and get the new m and M fail proportion
-## P(M fail) >0 sample over 100 CFU/mL 
-
-(1 - pnorm(log10(100), -5.024754, 2.556531, TRUE))
-
-prop_100_fit
-
-### we have Cat 3 decreased to 4.6%, after we make the probability of 100 CFU by half. 
-
-for (i in seq(1, 3, by = 0.1)){
-  print(c(i, mean(pbinom(0, summary_prop$no_sample_test, prop_100_fit/i, lower.tail = FALSE))))
-}
-
-prop_100_fit/2.1
-
-find_sd <- function(target_p = 0.001428629, #
-                    mean = -5.024754,
-                    x = 2, #log10(100)
-                    sd_interval = c(0.01, 20)) {
-  
-  # function whose root we want (difference between pnorm and target)
-  f <- function(sd) {
-    pnorm(x, mean = mean, sd = sd, lower.tail = FALSE) - target_p
+```{r run-pipeline, results='hide'}
+run_chunks_up_to_summary_52 <- function(path = "Performance stds exploration.Rmd") {
+  file_lines <- readLines(path, warn = FALSE)
+  code_lines <- character(0)
+  inside_chunk <- FALSE
+  for (line in file_lines) {
+    if (grepl("^```\\{r", line)) { inside_chunk <- TRUE; next }
+    if (grepl("^```", line) && inside_chunk) { inside_chunk <- FALSE; next }
+    if (inside_chunk) {
+      if (grepl("^rm\\(list = ls\\(\\)\\)", line)) next   # do not wipe this session
+      code_lines <- c(code_lines, line)
+      # stop as soon as summary_52 has been built
+      if (grepl("^summary_52\\s*<-", line)) break
+    }
   }
-  
-  # use uniroot to find sd that makes f(sd) = 0
-  result <- uniroot(f, interval = sd_interval)
-  
-  return(result$root)
+  eval(parse(text = paste(code_lines, collapse = "\n")), envir = globalenv())
+  invisible(NULL)
 }
 
-# find the SD
-find_sd()
-
-fitted_count_parts(-5.024754, 2.355169)
-
-### what is the new probability of LOD and 100 CFU with new SD
-(1 - pnorm(log10(100), -5.024754, 2.355169, TRUE))
-(1 - pnorm(log10(1/30), -5.024754, 2.355169, TRUE))
-
-prop_lod_fit
-prop_lod_fit_new<-(1 - pnorm(log10(1/30), -5.024754, 2.355169, TRUE))
-
-### new Category 2 percentage
-summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit_new <- pbinom(floor(summary_prop$no_sample_test*0.077), summary_prop$no_sample_test, prop_lod_fit_new, lower.tail = FALSE)
-mean(summary_prop$P_at_least_7.7per_test_m_fail_unadjusted_fit_new)
-
-for (i in 1:nrow(summary_prop)) {
-if(summary_prop$no_sample_test[i]>=52){
-  summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit_new[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077), summary_prop$no_sample_test[i], prop_lod_fit_new, lower.tail = FALSE)
-}else if(summary_prop$no_sample_test[i]<52){
-    summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit_new[i] <- pbinom(floor(summary_prop$no_sample_test[i]*0.077+1), summary_prop$no_sample_test[i], prop_lod_fit_new, lower.tail = FALSE)
-}
-}
-mean(summary_prop$P_at_least_7.7per_test_m_fail_adjusted_fit_new)
-
+run_chunks_up_to_summary_52()
 ```
 
-### visualization of distribution change 
-```{r extra exploration}
+```{r baseline-categories}
+samples_per_establishment <- summary_52$no_sample_test
+observed_categories <- cat_percent_results(summary_52)
 
-###Beta distribution
-prop_M_fail <- summary_prop$P_at_least_1_test_M_fail_fit
+n_establishments <- nrow(summary_52)
+observed_cat3_pct <- sum(summary_52$no_cat_3_mws_adjust) / n_establishments * 100
+observed_cat2_pct <- sum(summary_52$no_cat_2_mws_adjust) / n_establishments * 100
 
-library(fitdistrplus)
+cat("establishments passing the size filter:", n_establishments, "\n")
+cat("samples per establishment: min", min(samples_per_establishment),
+    " median", median(samples_per_establishment),
+    " max", max(samples_per_establishment), "\n\n")
+kable(observed_categories, caption = "Observed categories from the 52-week window")
 
-fit_beta <- fitdist(prop_M_fail, "beta")
+baseline_mu    <- -5.024754   # censored MLE, Fitting distribution.Rmd
+baseline_sigma <-  2.556531
 
-fit_beta
-
-###Binomial distribution
-x <- summary_prop$no_sample_m_fail
-n <- summary_prop$no_sample_test
-
-df <- data.frame(x = x, n = n)
-fit_bin <- glm(cbind(x, n - x) ~ 1, family = binomial, data = df)
-fit_bin
-
-
-# Parameters
-n_test <- 52
-p_test <- 0.08197853
-
-# Support of X
-x_test <- 0:n_test
-
-# PMF values
-pmf <- dbinom(x_test, size = n_test, prob = p_test)
-
-# Plot
-plot(x_test, pmf, type = "b", lwd = 3,
-     xlab = "x",
-     ylab = "P(X = x)",
-     main = paste("Binomial PMF: n =", n_test, ", p =", p_test))
-points(x_test, pmf, pch = 16)
-
-
-
-
-# First binomial distribution
-n1 <- 52
-p1 <- 0.003
-x1 <- 0:n1
-y1 <- dbinom(x1, n1, p1)
-
-# Second binomial distribution
-n2 <- 52
-p2 <- 0.0015
-x2 <- 0:n2
-y2 <- dbinom(x2, n2, p2)
-
-# Plot the first curve
-plot(
-  x1, y1, type = "b", lwd = 2,
-  xlab = "k", ylab = "P(X = k)",
-  main = "Binomial PMF Curves",
-  ylim = c(0, max(c(y1, y2))),
-  xlim = c(0, 5)
+validation <- data.frame(
+  source = c("Observed", "Model (MLE log10-normal)"),
+  cat3_pct = c(observed_cat3_pct, cat3_from_parameters(baseline_mu, baseline_sigma)),
+  cat2_pct = c(observed_cat2_pct, cat2_from_parameters(baseline_mu, baseline_sigma))
 )
-
-# Add the second curve
-lines(x2, y2, type = "b", col = "red", lwd = 2)
-
-# Add a legend
-legend("topright",
-       legend = c(paste0("n=", n1, ", p=", p1),
-                  paste0("n=", n2, ", p=", p2)),
-       col = c("black", "red"),
-       lwd = 2)
-
-###Beta-binomial distribution
-library(VGAM)
-
-fit_betabin <- vglm(cbind(x, n - x) ~ 1, betabinomial, trace = TRUE)
-coef(fit_betabin)
-
-fit_betabin
+validation$cat1_pct <- 100 - validation$cat3_pct - validation$cat2_pct
+kable(validation, digits = 3, row.names = FALSE,
+      caption = "Model vs observed category rates at the fitted parameters")
+```
 
 
-### Correlation between m and M failures 
-tbl <- matrix(c(15, 11,
-                128, 306),
-              nrow = 2, byrow = TRUE)
+```{r model-functions}
+log10_M_threshold   <- log10(100)
+log10_LOD_threshold <- log10(1 / 30)
+m_cutoff_percent    <- 7.7
+size_adjust_2       <- 52
 
-chisq.test(tbl)
+p_M_from   <- function(mu, sigma) 1 - pnorm(log10_M_threshold, mu, sigma)
+p_LOD_from <- function(mu, sigma) 1 - pnorm(log10_LOD_threshold, mu, sigma)
 
+cat3_from_pM <- function(p_M, n = samples_per_establishment) {
+  mean(1 - (1 - p_M)^n) * 100
+}
 
+cat2_from_parameters <- function(mu, sigma, n = samples_per_establishment) {
+  p_M <- p_M_from(mu, sigma)
+  q_positive_given_no_M <- (p_LOD_from(mu, sigma) - p_M) / (1 - p_M)
+  cutoff_count <- ifelse(n >= size_adjust_2,
+                         m_cutoff_percent / 100 * n,
+                         m_cutoff_percent / 100 * n + 1)
+  mean((1 - p_M)^n * pbinom(floor(cutoff_count), n, q_positive_given_no_M,
+                            lower.tail = FALSE)) * 100
+}
 
-pbinom(2, 13, 0.01, lower.tail = FALSE)
-
-
-# Parameters
-mean1 <- -5.04
-sd1   <- 2.56
-
-mean2 <- -5.04
-sd2   <- 2.37
-
-# Choose an x‑range that covers both curves well
-x_min <- mean1 - 4*sd1
-x_max <- mean1 + 4*sd1
-
-# Plot the first normal distribution
-curve(
-  dnorm(x, mean1, sd1),
-  from = x_min, to = x_max,
-  lwd = 2, col = "black",
-  xlab = "x", ylab = "Density",
-  main = "Normal Distributions", 
-  xlim = c(-3, 3)
-)
-
-# Add the second normal distribution
-curve(
-  dnorm(x, mean2, sd2),
-  from = x_min, to = x_max,
-  lwd = 2, col = "red",
-  add = TRUE
-)
-
-# Legend
-legend(
-  "topright",
-  legend = c(
-    paste0("mean=", mean1, ", sd=", sd1),
-    paste0("mean=", mean2, ", sd=", sd2)
-  ),
-  col = c("black", "red"),
-  lwd = 2
-)
+cat3_from_parameters <- function(mu, sigma) cat3_from_pM(p_M_from(mu, sigma))
+```
 
 
-###log10-normal distribution
-mu<- -5.024754
-sigma <- 2.556531
+```{r solver}
+required_pM_for_cat3 <- function(target_cat3_pct, n = samples_per_establishment) {
+  uniroot(function(p) cat3_from_pM(p, n) - target_cat3_pct,
+          interval = c(1e-14, 0.5), tol = 1e-15)$root
+}
 
-x <- seq(mu - 4*sigma, mu + 4*sigma, length.out = 1000)
-y <- dnorm(x, mean = mu, sd = sigma)
+solve_levers <- function(target_cat3_pct, mu = baseline_mu, sigma = baseline_sigma) {
+  required_pM <- required_pM_for_cat3(target_cat3_pct)
+  z_M   <- qnorm(1 - required_pM)
+  z_LOD <- qnorm(1 - p_LOD_from(mu, sigma))   # baseline prevalence, held by lever C
 
-library(ggplot2)
+  sigma_A <- (log10_M_threshold - mu) / z_M                       # A: sigma only
+  mu_B    <- log10_M_threshold - z_M * sigma                      # B: mu only
+  sigma_C <- (log10_M_threshold - log10_LOD_threshold) / (z_M - z_LOD)
+  mu_C    <- log10_M_threshold - z_M * sigma_C                    # C: both
 
-df <- data.frame(x = x, y = y)
+  list(required_pM = required_pM,
+       A = c(mu = mu,    sigma = sigma_A),
+       B = c(mu = mu_B,  sigma = sigma),
+       C = c(mu = mu_C,  sigma = sigma_C))
+}
 
-p <- ggplot(df, aes(x, y)) +
-  geom_line(color = "red", linewidth = 1) +
-  labs(title = "Normal Distribution",
-       x = "x",
-       y = "Density")+
-  theme_classic() +
-  theme(
-    plot.background  = element_rect(fill = "transparent", color = NA),
-    panel.background = element_rect(fill = "transparent", color = NA)
+describe_scenario <- function(label, lever, parameters, target_cat3_pct, required_pM,
+                              mu = baseline_mu, sigma = baseline_sigma) {
+  data.frame(
+    reduction = label,
+    lever = lever,
+    target_cat3_pct = round(target_cat3_pct, 3),
+    required_pM = signif(required_pM, 4),
+    new_mean = round(parameters["mu"], 4),
+    new_sd = round(parameters["sigma"], 4),
+    delta_mean_log10 = round(parameters["mu"] - mu, 3),
+    delta_sd = round(parameters["sigma"] - sigma, 4),
+    prevalence_pct = round(p_LOD_from(parameters["mu"], parameters["sigma"]) * 100, 3),
+    cat2_pct = round(cat2_from_parameters(parameters["mu"], parameters["sigma"]), 2),
+    row.names = NULL
   )
+}
+```
 
-ggsave("graphs/Salmonella_level_distribution.png",
-       plot = p,
-       width = 8,
-       height = 4,
-       dpi = 300)
+```{r scenarios-model}
+target_reductions <- c(10, 30, 50, 70, 90)
+baseline_cat3_model <- cat3_from_parameters(baseline_mu, baseline_sigma)
 
-dnorm(-1.522879, mean = mu, sd = sigma)
+scenario_table <- do.call(rbind, lapply(target_reductions, function(reduction_pct) {
+  target_cat3 <- baseline_cat3_model * (1 - reduction_pct / 100)
+  levers <- solve_levers(target_cat3)
+  label <- paste0("-", reduction_pct, "%")
+  rbind(
+    describe_scenario(label, "A: sd only",   levers$A, target_cat3, levers$required_pM),
+    describe_scenario(label, "B: mean only", levers$B, target_cat3, levers$required_pM),
+    describe_scenario(label, "C: both",      levers$C, target_cat3, levers$required_pM)
+  )
+}))
 
+baseline_row <- data.frame(
+  reduction = "baseline", lever = "-", target_cat3_pct = round(baseline_cat3_model, 3),
+  required_pM = signif(p_M_from(baseline_mu, baseline_sigma), 4),
+  new_mean = baseline_mu, new_sd = baseline_sigma,
+  delta_mean_log10 = 0, delta_sd = 0,
+  prevalence_pct = round(p_LOD_from(baseline_mu, baseline_sigma) * 100, 3),
+  cat2_pct = round(cat2_from_parameters(baseline_mu, baseline_sigma), 2)
+)
+
+kable(rbind(baseline_row, scenario_table), row.names = FALSE,
+      caption = "Distribution change required for each Category 3 target (model baseline 9.00%)")
 ```

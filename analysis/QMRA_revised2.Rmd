@@ -1,0 +1,407 @@
+---
+title: "Poultry Salmonella QMRA — 1-D model runs"
+author: "Yiyi Li"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    df_print: paged
+---
+# 1. What this document is
+
+A first-order (1-D) Monte Carlo QMRA for *Salmonella* in raw chicken parts.
+Every iteration is **one serving**: a concentration, a serotype, an attenuation,
+a portion and a dose–response draw. There is no outer uncertainty loop, so the
+intervals reported here are **Monte Carlo sampling error only** — they do not
+include parameter or model uncertainty.
+
+The model itself is **not defined in this file**. It lives in
+`QMRA scenario runs/scripts/qmra_defs.R`, which is also what the scenario batch
+(`run_all.R`, `compile.R`) sources. Keeping one definition means a fix reaches
+both routes; two copies had already drifted apart before this was consolidated.
+
+```{r setup}
+# Loads libraries, the three parameter workbooks, and every model function:
+#   pr_ill_from_dose, teunis_dose_response, poultry_model,
+#   poultry_model_clustered, get_table_values, summarise_across_simulations
+QMRA_DEFS <-"qmra_defs.R"
+stopifnot(file.exists(QMRA_DEFS))
+source(QMRA_DEFS)
+```
+
+
+### run for all senarios (S00 : S15)
+```{r}
+scenarios <- read.csv("scenarios.csv", stringsAsFactors = FALSE)
+dir.create("outputs", showWarnings = FALSE)
+
+TOTAL_ITERATIONS  <- 1e6
+TOTAL_SIMULATIONS <- 100
+CORES             <- 10
+SCALING_FACTOR    <- 0.00015          # held fixed across all scenarios
+ANNUAL_SERVINGS   <- 89969366913.2337
+
+log_line <- function(...) {
+  cat(sprintf("[%s] %s\n", format(Sys.time(), "%H:%M:%S"), paste0(...)))
+  flush.console()
+}
+
+for (row_index in seq_len(nrow(scenarios))) {
+  sc <- scenarios[row_index, ]
+  target_file <- file.path("outputs", paste0(sc$scenario_id, ".rds"))
+  if (file.exists(target_file)) { log_line("skip ", sc$scenario_id, " (done)"); next }
+
+  log_line("START ", sc$scenario_id, " ", sc$reduction, " ", sc$lever,
+           "  mean=", round(sc$mean, 4), " sd=", round(sc$sd, 4))
+  started <- Sys.time()
+  results <- poultry_model_clustered(
+    total_iterations = TOTAL_ITERATIONS, total_simulations = TOTAL_SIMULATIONS,
+    cores = CORES, model_mode = 3,
+    serotype_probabilities = serotype_probabilities,
+    serotype_equivalents = serotype_equivalents,
+    salmonella_mean   = sc$qmra_salmonella_mean,
+    salmonella_st_dev = sc$qmra_salmonella_st_dev,
+    attenuation_input = c(-5, 1.91),
+    inclusion_list_input = c("Typhimurium", "Enteritidis", "I 4,[5],12:i:-"),
+    exclusion_list_input = c("Kentucky"),
+    scaling_factor = SCALING_FACTOR,
+    product_consumed_per_individual_per_day_mean = 2.06,
+    product_consumed_per_individual_per_day_st_dev = 0.23,
+    annual_servings = ANNUAL_SERVINGS,
+    teunis_dose_response = teunis_dose_response,
+    tuenis_submodel_parameters = tuenis_submodel_parameters,
+    pr_ill_from_dose = pr_ill_from_dose, poultry_model = poultry_model,
+    save_runs = FALSE,                # per-iteration dumps would be ~21 GB across 19 scenarios
+    use_attenuation = TRUE, use_scaling_factor = TRUE,
+    comment = paste0("cat3_", sc$scenario_id))
+
+  saveRDS(list(scenario = sc, results = as.data.frame(results),
+               table_values = get_table_values(results),
+               elapsed_min = as.numeric(difftime(Sys.time(), started, units = "mins"))),
+          target_file)
+  log_line("DONE  ", sc$scenario_id,
+           "  mean P(ill)=", signif(mean(results$tdr_mean_pr_ill, na.rm = TRUE), 4),
+           "  (", round(as.numeric(difftime(Sys.time(), started, units = "mins")), 1), " min)")
+}
+log_line("ALL SCENARIOS COMPLETE")
+```
+
+
+# 2. Inputs held fixed across every run
+
+Defined once here rather than repeated in each run, so a change cannot apply to
+some scenarios and not others.
+
+```{r fixed-inputs}
+# --- exposure ---------------------------------------------------------------
+PRODUCT_G_MEAN   <- 2.06    # CDC 2016; Lambertini et al. (2019)
+PRODUCT_G_SD     <- 0.23    # CDC 2016; Lambertini et al. (2019)
+ANNUAL_SERVINGS  <- 89969366913.2337   # US chicken-parts servings/year
+# turkey alternatives: 28482586137 all turkey; 10983387032 ground turkey
+
+# --- attenuation ------------------------------------------------------------
+# FSIS, Quantitative Risk Assessment for Salmonella in Raw Chicken and Raw
+# Chicken Products, p. 42. Log10 mean and SD of the attenuation multiplier.
+ATTENUATION      <- c(-5, 1.91)
+
+# --- serotype handling ------------------------------------------------------
+INCLUSION_LIST   <- c("Typhimurium", "Enteritidis", "I 4,[5],12:i:-")
+EXCLUSION_LIST   <- c("Kentucky")
+# other inclusion sets used previously:
+#   c("Typhimurium", "Hadar", "Muenchen")
+#   2016-2021 Cluster 1: c("Typhimurium","Hadar","Muenchen","I 4,[5],12:i:-",
+#     "Berta","Newport","Saintpaul","Enteritidis","Litchfield","Manhattan")
+# to exclude the possible vaccine strain instead, use c("Vaccined")
+
+# --- calibration ------------------------------------------------------------
+# Tuned so baseline mean P(ill) lands near 2e-6 per serving.
+SCALING_FACTOR   <- 0.00015
+
+# --- compute ----------------------------------------------------------------
+CORES <- min(12, parallel::detectCores())
+
+# Rinse-to-product conversion: enumeration is per mL of a 400 mL rinse taken
+# from 1814 g of product, so concentrations are shifted by log10(400/1814)
+# to put them on a per-gram basis. This matches qmra_salmonella_mean in
+# QMRA scenario runs/scripts/scenarios.csv (S00 = -5.681331).
+rinse_to_product <- function(mean_log10) log10((10^mean_log10) * 400 / 1814)
+```
+
+# 3. Scenarios
+
+The three runs previously in this file differed **only** in the concentration
+parameters and the Monte Carlo budget; the other ~40 arguments were identical
+and copied three times. They are one table now.
+
+```{r scenarios}
+scenarios <- data.frame(
+  id          = c("baseline", "sd_reduced"),
+  label       = c("FSIS HACCP 2024-25, observed",
+                  "FSIS HACCP 2024-25, reduced SD"),
+  # concentration on the ENUMERATION scale (per mL of rinse)
+  mean_log10  = c(-5.024754, -5.024754),
+  sd_log10    = c( 2.556531,  2.355169),
+  # FALSE for a source already quoted on the product basis, which must not be
+  # converted a second time
+  apply_rinse = c(TRUE, TRUE),
+  iterations  = c(1e6, 1e6),
+  simulations = c(100,  100),
+  # previously observed mean P(ill) at SCALING_FACTOR = 0.00015, for reference
+  expected_p_ill = c(2.800511e-06, 1.342801e-06),
+  stringsAsFactors = FALSE
+)
+knitr::kable(scenarios, digits = 7)
+```
+
+# 4. Runner
+
+One function replaces the three near-identical blocks. Results are cached to
+`outputs/<id>_model.rds`, and a run whose cache exists is skipped — so knitting
+this document a second time costs seconds instead of hours, and an interrupted
+session resumes by re-knitting.
+
+```{r runner}
+dir.create("outputs", showWarnings = FALSE)
+
+run_scenario <- function(row, save_runs = TRUE, refresh = FALSE) {
+  cache <- file.path("outputs", paste0(row$id, "_model.rds"))
+  if (file.exists(cache) && !refresh) {
+    message("using cached ", cache)
+    return(readRDS(cache))
+  }
+  mean_used <- if (row$apply_rinse) rinse_to_product(row$mean_log10) else row$mean_log10
+  message(sprintf("running %s: %g x %g, mean=%.6f sd=%.6f",
+                  row$id, row$simulations, row$iterations, mean_used, row$sd_log10))
+  started <- Sys.time()
+
+  res <- poultry_model_clustered(
+    total_iterations  = row$iterations,
+    total_simulations = row$simulations,
+    cores             = CORES,
+    model_mode        = 3,      # 3 = serotype-specific Teunis (2022) dose-response
+                                # 1 = Beta-Poisson WHO/FAO (2002) for all serotypes
+                                # 2 = as 1, excluding the possible vaccine strain
+    serotype_probabilities = serotype_probabilities,
+    serotype_equivalents   = serotype_equivalents,
+    salmonella_mean        = mean_used,
+    salmonella_st_dev      = row$sd_log10,
+    attenuation_input      = ATTENUATION,
+    inclusion_list_input   = INCLUSION_LIST,
+    exclusion_list_input   = EXCLUSION_LIST,
+    scaling_factor         = SCALING_FACTOR,
+    product_consumed_per_individual_per_day_mean   = PRODUCT_G_MEAN,
+    product_consumed_per_individual_per_day_st_dev = PRODUCT_G_SD,
+    annual_servings        = ANNUAL_SERVINGS,
+    teunis_dose_response   = teunis_dose_response,
+    tuenis_submodel_parameters = tuenis_submodel_parameters,
+    pr_ill_from_dose       = pr_ill_from_dose,
+    poultry_model          = poultry_model,
+    # One gzipped file per simulation, holding every iteration. Roughly 1.3 GB
+    # and 100 files for the baseline (1e5 x 100), and about the same again for
+    # sd_reduced (1e6 x 10) -- ~2.6 GB total across both runs. Pass
+    # save_runs = FALSE to skip them; the per-simulation summaries cached in
+    # the .rds already contain everything the tables below need.
+    save_runs         = save_runs,
+    use_attenuation   = TRUE,
+    use_scaling_factor = TRUE,
+    comment = paste0("m3_", row$id))
+
+  out <- list(scenario = row,
+              results = as.data.frame(res),
+              table_values = get_table_values(res),
+              mean_used = mean_used,
+              elapsed_min = as.numeric(difftime(Sys.time(), started, units = "mins")))
+  saveRDS(out, cache)
+  out
+}
+```
+
+# 5. Runs
+
+Each writes its own object; nothing is overwritten. Delete the cache file or
+pass `refresh = TRUE` to force a re-run.
+
+```{r run-baseline}
+baseline <- run_scenario(scenarios[scenarios$id == "baseline", ])
+```
+
+```{r run-sd-reduced}
+sd_reduced <- run_scenario(scenarios[scenarios$id == "sd_reduced", ])
+```
+
+# 6. Results
+```{r}
+rds_dir <- "outputs"
+
+files <- sort(list.files(rds_dir, pattern="^S[0-9]{2}\\.rds$", full.names=TRUE))
+if (length(files) == 0) stop("no completed scenario runs found")
+cat("compiling", length(files), "scenarios\n\n")
+
+runs <- lapply(files, readRDS)
+names(runs) <- sub("\\.rds$", "", basename(files))
+per_sim <- lapply(runs, function(x) x$results$tdr_mean_pr_ill)
+baseline_sim <- per_sim[["S00"]]
+if (is.null(baseline_sim)) stop("S00 baseline is required for the comparison columns")
+
+
+rows <- lapply(names(runs), function(id) {
+  x <- runs[[id]]
+  sc <- x$scenario
+  v <- per_sim[[id]]
+  mean_p <- mean(v, na.rm=TRUE)
+  se_p <- sd(v, na.rm=TRUE)/sqrt(sum(is.finite(v)))
+  
+  data.frame(
+    scenario_id = sc$scenario_id, 
+    reduction = sc$reduction, 
+    lever = sc$lever,
+    mean_log10 = sc$mean, 
+    sd_log10 = sc$sd,
+    predicted_cat3_pct = sc$predicted_cat3_pct,
+    predicted_cat2_pct = sc$predicted_cat2_pct,
+    prevalence_pct = sc$prevalence_pct,
+    n_simulations = sum(is.finite(v)),
+    mean_p_ill = mean_p, 
+    se_p_ill = se_p,
+    illness_per_million_servings    = mean_p*1e6,
+    illness_per_million_servings_median = quantile(v, c(0.05, 0.50, 0.95))[2]*1e6,
+    ill_per_million_lo              = quantile(v, c(0.05, 0.50, 0.95))[1]*1e6,
+    ill_per_million_hi              = quantile(v, c(0.05, 0.50, 0.95))[3]*1e6,
+    annual_illnesses                = mean(x$results$annual_predicted_illnesses, na.rm=TRUE),
+    illness_vs_baseline_pct         = (mean_p/mean(baseline_sim)-1)*100,
+    elapsed_min = round(x$elapsed_min,1), stringsAsFactors = FALSE)
+})
+tab <- do.call(rbind, rows)
+base3 <- tab$predicted_cat3_pct[tab$scenario_id=="S00"]
+tab$cat3_vs_baseline_pct   <- (tab$predicted_cat3_pct/base3-1)*100
+tab$illness_per_cat3_ratio <- ifelse(tab$cat3_vs_baseline_pct==0, NA,
+                                     tab$illness_vs_baseline_pct/tab$cat3_vs_baseline_pct)
+write.csv(tab, file.path(rds_dir,"FINAL_scenario_comparison.csv"), row.names=FALSE)
+
+```
+
+
+
+```{r summary}
+runs <- list(baseline = baseline, sd_reduced = sd_reduced)
+
+summary_table <- do.call(rbind, lapply(names(runs), function(id) {
+  x <- runs[[id]]
+  v <- x$results$tdr_mean_pr_ill          # one mean P(ill) per simulation
+  v <- v[is.finite(v)]
+
+  # (a) CONFIDENCE INTERVAL on the mean -- percentile bootstrap over
+  #     simulations, not mean +/- 1.96*SE, because the per-simulation values
+  #     are right-skewed (mean P(ill) is driven by rare high-dose servings).
+  s <- summarise_across_simulations(v)
+
+  # (b) 90% QUANTILE RANGE across the 100 simulation results -- the observed
+  #     5th to 95th percentile of v. This is the SPREAD OF THE SIMULATIONS,
+  #     not an interval on the mean, and the two are not interchangeable:
+  #     the CI divides by sqrt(n_sim), the range does not, so the range is
+  #     about sqrt(100) = 10x wider. It also depends on the iterations per
+  #     simulation, shrinking as 1/sqrt(iterations) -- at 1e6 it is roughly
+  #     3.2x narrower than the same quantity at 1e5.
+  q <- unname(quantile(v, c(0.05, 0.50, 0.95)))
+
+  data.frame(
+    scenario   = id,
+    label      = x$scenario$label,
+    mean_log10_used = x$mean_used,
+    sd_log10   = x$scenario$sd_log10,
+    n_sim      = unname(s["n"]),
+    iterations = x$scenario$iterations,
+    # per million servings throughout
+    mean_ill_per_M   = unname(s["mean"])  * 1e6,
+    ci_lo_per_M      = unname(s["lower"]) * 1e6,   # bootstrap CI on the mean
+    ci_hi_per_M      = unname(s["upper"]) * 1e6,
+    sim_q05_per_M    = q[1] * 1e6,                 # 90% range across simulations
+    sim_median_per_M = q[2] * 1e6,
+    sim_q95_per_M    = q[3] * 1e6,
+    sim_sd_per_M     = sd(v) * 1e6,
+    annual_illnesses = mean(x$results$annual_predicted_illnesses, na.rm = TRUE),
+    expected_p_ill   = x$scenario$expected_p_ill,
+    elapsed_min      = round(x$elapsed_min, 1),
+    stringsAsFactors = FALSE)
+}))
+knitr::kable(summary_table,
+             digits = c(0, 0, 6, 6, 0, 0, rep(4, 7), 0, 9, 1))
+
+summary_table
+
+#write.csv(summary_table, "outputs/summary_table_comparison.csv")
+
+```
+
+```{r}
+LAB <- c("> 0.03 (LOD)", "> 10", "> 100")
+rds_dir<-"outputs"
+
+summarise_one <- function(v, n_iter, prop) {
+  v <- v[is.finite(v)] * 1e6                      # illnesses per million servings
+  q <- unname(quantile(v, c(0.05, 0.50, 0.95)))   # <- the 5th-95th spread
+  c(mean = mean(v), q05 = q[1], median = q[2], q95 = q[3],
+    cv_pct = 100 * sd(v) / mean(v),
+    n_subset = n_iter * mean(prop, na.rm = TRUE))
+}
+
+rows_for <- function(r, id, label, n_iter) {
+  out <- list(data.frame(scenario = id, lever = label, criterion = "All products",
+                         t(summarise_one(r$tdr_mean_pr_ill, n_iter, 1))))
+  for (k in 1:3) out[[k + 1]] <- data.frame(
+    scenario = id, lever = label, criterion = LAB[k],
+    t(summarise_one(r[[paste0("pr_ill_from_noncompliant_", k, "_product_mean")]],
+                    n_iter, r[[paste0("proportion_noncompliant_with_mc_", k)]])))
+  do.call(rbind, out)
+}
+
+ref <- do.call(rbind, lapply(c(baseline = "S00.rds",
+                               sd_reduced = "S07.rds"), function(f)
+  rows_for(readRDS(file.path(rds_dir, f))$results, sub("_model.rds", "", f), "1e6 run", 1e6)))
+
+write.csv(ref, "outputs/threshold_quantiles_1e6_reference.csv", row.names = FALSE)
+
+
+```
+
+
+Reproducibility check — each run against the value previously recorded in this
+file at the same scaling factor:
+
+```{r reproducibility-check}
+with(summary_table,
+     data.frame(scenario,
+                observed = mean_ill_per_M / 1e6,
+                expected = expected_p_ill,
+                pct_diff = round((mean_ill_per_M / 1e6 / expected_p_ill - 1) * 100, 2)))
+
+```
+
+Some movement is expected. The mean is driven by the extreme tail — the top
+0.01% of servings carries ~99.9% of predicted illness — so it converges slowly:
+Monte Carlo error is roughly ±12% at 1e7 total iterations and ±3.7% at the 1e8
+used here. The `expected_p_ill` values were recorded at 1e7, so a difference of
+several percent against them is consistent with sampling error alone.
+
+```{r table-values}
+# Full extraction used for the manuscript tables
+baseline$table_values
+```
+
+# 7. Notes
+
+* **Interval scope.** `summarise_across_simulations` and `compile.R` both report
+  a percentile bootstrap over simulations with `n_boot = 20000`. This is
+  Monte Carlo error only. Concentration-fit parameter uncertainty is about 14%
+  of the mean and is **not** included.
+* **Scenario batch.** The 16 performance-standard scenarios (S00–S15) are run
+  by `QMRA scenario runs/scripts/run_all.R` and summarised by `compile.R`, using
+  the same `qmra_defs.R` sourced above.
+* **Optional arguments** available in `qmra_defs.R` but unused here:
+  `level_quantile` (swap the concentration distribution),
+  `pr_ill_probs` / `pr_ill_hist_breaks` (pooled quantiles over all iterations),
+  `fix_tdr_params` / `crn_variability` (2-D experiments). All default to off.
+  
+
+

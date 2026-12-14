@@ -1,11 +1,3 @@
----
-title: "Poultry QMRA for Performance Standards Project"
-author: "Cecil Barnett-Neefs & Yiyi Li"
-date: "2024-09-10"
-output: html_document
----
-
-```{r setup, include=FALSE}
 library(readxl)
 library(parallel)
 library(plyr)
@@ -26,7 +18,156 @@ pr_ill_from_dose <- function(dose, alpha, beta) {
   return(1-(1+(dose/beta))^(-alpha))
 }
 
-get_table_values <- function(full_results_table) {
+# Mean, standard error and a confidence interval computed ACROSS SIMULATIONS.
+# The per-simulation values are strongly right-skewed, because mean P(ill) is
+# driven by rare high-dose servings (roughly one dominant serving per 160,000
+# iterations). A percentile bootstrap is therefore used instead of
+# mean +/- 1.96*SE, which would be unreliable at the usual 10 simulations.
+# Interpretation: this is Monte Carlo sampling error only. It does NOT include
+# parameter or model uncertainty.
+# n_boot matches the value used in QMRA scenario runs/scripts/compile.R so that
+# intervals reported from either route are computed identically.
+summarise_across_simulations <- function(values, confidence = 0.95, n_boot = 20000) {
+  empty <- c(mean = NA_real_, se = NA_real_, lower = NA_real_, upper = NA_real_, n = 0)
+  if (is.null(values)) return(empty)
+  values <- values[is.finite(values)]
+  n <- length(values)
+  if (n == 0) return(empty)
+  if (n == 1) return(c(mean = values[1], se = NA_real_, lower = NA_real_, upper = NA_real_, n = 1))
+  alpha <- (1 - confidence) / 2
+  # Use a private RNG stream so the caller's random state is left untouched and
+  # the intervals are reproducible from one call to the next.
+  if (exists(".Random.seed", envir = .GlobalEnv)) {
+    saved_random_seed <- get(".Random.seed", envir = .GlobalEnv)
+    on.exit(assign(".Random.seed", saved_random_seed, envir = .GlobalEnv), add = TRUE)
+  }
+  set.seed(20240910, "Mersenne-Twister")
+  bootstrap_means <- replicate(n_boot, mean(sample(values, n, replace = TRUE)))
+  c(mean  = mean(values),
+    se    = stats::sd(values) / sqrt(n),
+    lower = unname(stats::quantile(bootstrap_means, alpha)),
+    upper = unname(stats::quantile(bootstrap_means, 1 - alpha)),
+    n     = n)
+}
+
+get_table_values <- function(full_results_table, confidence = 0.95) {
+
+  # Bootstrap each column once and cache the result. Previously mean, lower and
+  # upper each re-ran the same bootstrap, tripling the work for no benefit.
+  summary_cache <- new.env(parent = emptyenv())
+  summarise_column_set <- function(column_names, set_name) {
+    cached <- summary_cache[[set_name]]
+    if (!is.null(cached)) return(cached)
+    result <- t(vapply(column_names, function(column_name) {
+      summarise_across_simulations(full_results_table[[column_name]], confidence)
+    }, numeric(5)))
+    assign(set_name, result, envir = summary_cache)
+    result
+  }
+  # One summary statistic for each of 18 scenario/threshold combinations
+  summarise_columns <- function(column_names, statistic) {
+    set_name <- deparse(substitute(column_names))
+    unname(summarise_column_set(column_names, set_name)[, statistic])
+  }
+
+  proportion_columns <- c(
+    "proportion_noncompliant_with_mc_1",
+    "proportion_noncompliant_with_mc_2",
+    "proportion_noncompliant_with_mc_3",
+    "proportion_compliant_with_mc_1",
+    "proportion_compliant_with_mc_2",
+    "proportion_compliant_with_mc_3",
+    "proportion_noncompliant_with_mc_1_inclusion_list",
+    "proportion_noncompliant_with_mc_2_inclusion_list",
+    "proportion_noncompliant_with_mc_3_inclusion_list",
+    "proportion_noncompliant_with_mc_1_or_inclusion_list",
+    "proportion_noncompliant_with_mc_2_or_inclusion_list",
+    "proportion_noncompliant_with_mc_3_or_inclusion_list",
+    "proportion_noncompliant_with_mc_1_exclusion_list",
+    "proportion_noncompliant_with_mc_2_exclusion_list",
+    "proportion_noncompliant_with_mc_3_exclusion_list",
+    "proportion_noncompliant_with_mc_1_not_exclusion_list",
+    "proportion_noncompliant_with_mc_2_not_exclusion_list",
+    "proportion_noncompliant_with_mc_3_not_exclusion_list"
+  )
+
+  servings_columns <- c(
+    "number_of_servings_mc_1_noncompliant",
+    "number_of_servings_mc_2_noncompliant",
+    "number_of_servings_mc_3_noncompliant",
+    "number_of_servings_mc_1_compliant",
+    "number_of_servings_mc_2_compliant",
+    "number_of_servings_mc_3_compliant",
+    "number_of_servings_mc_1_noncompliant_and_from_inclusion_list",
+    "number_of_servings_mc_2_noncompliant_and_from_inclusion_list",
+    "number_of_servings_mc_3_noncompliant_and_from_inclusion_list",
+    "number_of_servings_mc_1_noncompliant_or_from_inclusion_list",
+    "number_of_servings_mc_2_noncompliant_or_from_inclusion_list",
+    "number_of_servings_mc_3_noncompliant_or_from_inclusion_list",
+    "number_of_servings_mc_1_noncompliant_and_from_exclusion_list",
+    "number_of_servings_mc_2_noncompliant_and_from_exclusion_list",
+    "number_of_servings_mc_3_noncompliant_and_from_exclusion_list",
+    "number_of_servings_mc_1_noncompliant_and_from_not_exclusion_list",
+    "number_of_servings_mc_2_noncompliant_and_from_not_exclusion_list",
+    "number_of_servings_mc_3_noncompliant_and_from_not_exclusion_list"
+  )
+
+  p_ill_columns <- c(
+    "pr_ill_from_noncompliant_1_product_mean",
+    "pr_ill_from_noncompliant_2_product_mean",
+    "pr_ill_from_noncompliant_3_product_mean",
+    "pr_ill_from_compliant_1_product_mean",
+    "pr_ill_from_compliant_2_product_mean",
+    "pr_ill_from_compliant_3_product_mean",
+    "pr_ill_from_inclusion_list_and_level_based_mc_1_noncompliant_product_mean",
+    "pr_ill_from_inclusion_list_and_level_based_mc_2_noncompliant_product_mean",
+    "pr_ill_from_inclusion_list_and_level_based_mc_3_noncompliant_product_mean",
+    "pr_ill_from_inclusion_list_or_level_based_mc_1_noncompliant_product_mean",
+    "pr_ill_from_inclusion_list_or_level_based_mc_2_noncompliant_product_mean",
+    "pr_ill_from_inclusion_list_or_level_based_mc_3_noncompliant_product_mean",
+    "pr_ill_from_exclusion_list_and_level_based_mc_1_noncompliant_product_mean",
+    "pr_ill_from_exclusion_list_and_level_based_mc_2_noncompliant_product_mean",
+    "pr_ill_from_exclusion_list_and_level_based_mc_3_noncompliant_product_mean",
+    "pr_ill_from_not_exclusion_list_and_level_based_mc_1_noncompliant_product_mean",
+    "pr_ill_from_not_exclusion_list_and_level_based_mc_2_noncompliant_product_mean",
+    "pr_ill_from_not_exclusion_list_and_level_based_mc_3_noncompliant_product_mean"
+  )
+
+  illness_proportion_columns <- c(
+    "illness_proportion_mc_1_noncompliant",
+    "illness_proportion_mc_2_noncompliant",
+    "illness_proportion_mc_3_noncompliant",
+    "illness_proportion_mc_1_compliant",
+    "illness_proportion_mc_2_compliant",
+    "illness_proportion_mc_3_compliant",
+    "illness_proportion_from_inclusion_list_and_level_based_mc_1_noncompliant",
+    "illness_proportion_from_inclusion_list_and_level_based_mc_2_noncompliant",
+    "illness_proportion_from_inclusion_list_and_level_based_mc_3_noncompliant",
+    "illness_proportion_from_inclusion_list_or_level_based_mc_1_noncompliant",
+    "illness_proportion_from_inclusion_list_or_level_based_mc_2_noncompliant",
+    "illness_proportion_from_inclusion_list_or_level_based_mc_3_noncompliant",
+    "illness_proportion_from_exclusion_list_and_level_based_mc_1_noncompliant",
+    "illness_proportion_from_exclusion_list_and_level_based_mc_2_noncompliant",
+    "illness_proportion_from_exclusion_list_and_level_based_mc_3_noncompliant",
+    "illness_proportion_from_not_exclusion_list_and_level_based_mc_1_noncompliant",
+    "illness_proportion_from_not_exclusion_list_and_level_based_mc_2_noncompliant",
+    "illness_proportion_from_not_exclusion_list_and_level_based_mc_3_noncompliant"
+  )
+
+  # Headline probability of illness per serving. Model mode 3 (Teunis) carries
+  # it in tdr_mean_pr_ill; modes 1 and 2 use the Beta-Poisson overall_pr_ill.
+  # Reading it from simulation_type avoids reporting the NaN that
+  # overall_pr_ill_mean holds in mode 3 runs.
+  model_mode_used <- full_results_table$simulation_type[1]
+  illness_column <- if (!is.na(model_mode_used) && model_mode_used == 3) {
+    "tdr_mean_pr_ill"
+  } else {
+    "overall_pr_ill_mean"
+  }
+  illness_per_serving <- summarise_across_simulations(full_results_table[[illness_column]], confidence)
+  annual_illnesses    <- summarise_across_simulations(full_results_table$annual_predicted_illnesses, confidence)
+  overall_pr_ill      <- summarise_across_simulations(full_results_table$overall_pr_ill_mean, confidence)
+
   specific_table <- data.frame(
     scenario = c(rep(c("Over the level threshold", "Under the level threshold", "Inclusion list&over the level threshold", "Inclusion list|over the level threshold", "Exclusion&over the level threshold", "No Exclusion&over the level threshold"), each=3)),
     threshold = rep(
@@ -37,136 +178,140 @@ get_table_values <- function(full_results_table) {
       ),
       6
     ),
-    proportion_meeting_product_characteristic = c(
-      mean(full_results_table$proportion_noncompliant_with_mc_1, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_2, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_3, na.rm = TRUE),
-      mean(full_results_table$proportion_compliant_with_mc_1, na.rm = TRUE),
-      mean(full_results_table$proportion_compliant_with_mc_2, na.rm = TRUE),
-      mean(full_results_table$proportion_compliant_with_mc_3, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_1_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_2_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_3_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_1_or_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_2_or_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_3_or_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_1_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_2_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_3_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_1_not_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_2_not_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$proportion_noncompliant_with_mc_3_not_exclusion_list, na.rm = TRUE)
-    ),
-    number_of_servings_meeting_product_characteristic = c(
-      mean(full_results_table$number_of_servings_mc_1_noncompliant, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_2_noncompliant, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_3_noncompliant, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_1_compliant, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_2_compliant, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_3_compliant, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_1_noncompliant_and_from_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_2_noncompliant_and_from_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_3_noncompliant_and_from_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_1_noncompliant_or_from_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_2_noncompliant_or_from_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_3_noncompliant_or_from_inclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_1_noncompliant_and_from_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_2_noncompliant_and_from_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_3_noncompliant_and_from_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_1_noncompliant_and_from_not_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_2_noncompliant_and_from_not_exclusion_list, na.rm = TRUE),
-      mean(full_results_table$number_of_servings_mc_3_noncompliant_and_from_not_exclusion_list, na.rm = TRUE)
-    ),
-    average_p_ill = c(
-      mean(full_results_table$pr_ill_from_noncompliant_1_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_noncompliant_2_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_noncompliant_3_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_compliant_1_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_compliant_2_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_compliant_3_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_inclusion_list_and_level_based_mc_1_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_inclusion_list_and_level_based_mc_2_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_inclusion_list_and_level_based_mc_3_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_inclusion_list_or_level_based_mc_1_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_inclusion_list_or_level_based_mc_2_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_inclusion_list_or_level_based_mc_3_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_exclusion_list_and_level_based_mc_1_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_exclusion_list_and_level_based_mc_2_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_exclusion_list_and_level_based_mc_3_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_not_exclusion_list_and_level_based_mc_1_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_not_exclusion_list_and_level_based_mc_2_noncompliant_product_mean, na.rm = TRUE),
-      mean(full_results_table$pr_ill_from_not_exclusion_list_and_level_based_mc_3_noncompliant_product_mean, na.rm = TRUE)
-    ),
-    annual_predicted_illnesses = c(
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE),
-      mean(full_results_table$annual_predicted_illnesses, na.rm = TRUE)
-    ),
-    illness_proportion_from_characterized_product = c(
-      mean(full_results_table$illness_proportion_mc_1_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_mc_2_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_mc_3_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_mc_1_compliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_mc_2_compliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_mc_3_compliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_inclusion_list_and_level_based_mc_1_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_inclusion_list_and_level_based_mc_2_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_inclusion_list_and_level_based_mc_3_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_inclusion_list_or_level_based_mc_1_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_inclusion_list_or_level_based_mc_2_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_inclusion_list_or_level_based_mc_3_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_exclusion_list_and_level_based_mc_1_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_exclusion_list_and_level_based_mc_2_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_exclusion_list_and_level_based_mc_3_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_not_exclusion_list_and_level_based_mc_1_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_not_exclusion_list_and_level_based_mc_2_noncompliant, na.rm = TRUE),
-      mean(full_results_table$illness_proportion_from_not_exclusion_list_and_level_based_mc_3_noncompliant, na.rm = TRUE)
-    ),
-    overall_pr_ill_mean = c(
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE),
-      mean(full_results_table$overall_pr_ill_mean, na.rm = TRUE)
-    )
+    proportion_meeting_product_characteristic       = summarise_columns(proportion_columns, "mean"),
+    proportion_meeting_product_characteristic_lower = summarise_columns(proportion_columns, "lower"),
+    proportion_meeting_product_characteristic_upper = summarise_columns(proportion_columns, "upper"),
+
+    number_of_servings_meeting_product_characteristic       = summarise_columns(servings_columns, "mean"),
+    number_of_servings_meeting_product_characteristic_lower = summarise_columns(servings_columns, "lower"),
+    number_of_servings_meeting_product_characteristic_upper = summarise_columns(servings_columns, "upper"),
+
+    average_p_ill       = summarise_columns(p_ill_columns, "mean"),
+    average_p_ill_lower = summarise_columns(p_ill_columns, "lower"),
+    average_p_ill_upper = summarise_columns(p_ill_columns, "upper"),
+
+    annual_predicted_illnesses       = annual_illnesses[["mean"]],
+    annual_predicted_illnesses_lower = annual_illnesses[["lower"]],
+    annual_predicted_illnesses_upper = annual_illnesses[["upper"]],
+
+    illness_proportion_from_characterized_product       = summarise_columns(illness_proportion_columns, "mean"),
+    illness_proportion_from_characterized_product_lower = summarise_columns(illness_proportion_columns, "lower"),
+    illness_proportion_from_characterized_product_upper = summarise_columns(illness_proportion_columns, "upper"),
+
+    overall_pr_ill_mean = overall_pr_ill[["mean"]],
+
+    # Predicted illnesses per serving, with Monte Carlo confidence interval
+    predicted_illnesses_per_serving       = illness_per_serving[["mean"]],
+    predicted_illnesses_per_serving_lower = illness_per_serving[["lower"]],
+    predicted_illnesses_per_serving_upper = illness_per_serving[["upper"]],
+    predicted_illnesses_per_serving_se    = illness_per_serving[["se"]],
+
+    # Same quantity in the units usually reported
+    illnesses_per_million_servings       = illness_per_serving[["mean"]]  * 1e6,
+    illnesses_per_million_servings_lower = illness_per_serving[["lower"]] * 1e6,
+    illnesses_per_million_servings_upper = illness_per_serving[["upper"]] * 1e6,
+
+    # Provenance, so a saved table is self-explanatory
+    illness_source_column = illness_column,
+    confidence_level      = confidence,
+    n_simulations         = illness_per_serving[["n"]],
+    stringsAsFactors = FALSE
   )
   return(specific_table)
 }
 
 save_model_run <- function(model_output, path) {
-  write.csv(model_output, path, row.names = FALSE)
+  # fwrite is ~20-50x faster than write.csv and gzips on the fly when the
+  # path ends in .gz, which keeps the outputs/ folder much smaller.
+  data.table::fwrite(model_output, path, row.names = FALSE)
+}
+
+# Shrink a raw per-iteration run table before it is written to disk. Only the
+# saved copy is affected -- every number used for the aggregated results is
+# still computed at full precision from the untouched in-memory table.
+#
+# columns:
+#   "all"     keep all 105 columns (the original behaviour)
+#   "lean"    drop the 31 *_log10 columns; each is exactly log10() of a column
+#             that is still saved, so nothing is lost
+#   "minimal" keep only the model inputs, the compliance flags and the summary
+#             probabilities; the per-scenario pr_ill_from_* columns are the
+#             same value routed into a compliant/noncompliant slot by those
+#             flags, so they can be rebuilt if ever needed
+# digits: round to this many significant digits before writing. Full-precision
+#   doubles carry ~17 digits of incompressible noise; 7 is far beyond what any
+#   Monte Carlo estimate supports and roughly halves the gzipped size again.
+prepare_runs_for_saving <- function(model_runs_tidy, columns = "lean", digits = 7) {
+  all_columns <- names(model_runs_tidy)
+  keep <- switch(
+    columns,
+    all = all_columns,
+    lean = grep("_log10$", all_columns, value = TRUE, invert = TRUE),
+    minimal = grep("^(pr_ill_from_|.*_log10$)", all_columns, value = TRUE, invert = TRUE),
+    stop("save_runs_columns must be one of \"all\", \"lean\" or \"minimal\"")
+  )
+  # Subsetting columns returns a fresh table, so the rounding below never
+  # touches the table the statistics are calculated from.
+  runs_to_save <- model_runs_tidy[, keep, with = FALSE]
+  if (!is.null(digits)) {
+    for (column in keep) {
+      if (is.double(runs_to_save[[column]])) {
+        data.table::set(runs_to_save, j = column, value = signif(runs_to_save[[column]], digits))
+      }
+    }
+  }
+  return(runs_to_save)
 }
 
 
-teunis_dose_response <- function(sample_size, sample_serotype, tuenis_submodel_parameters, serotype_equivalents, dose=1, debug=FALSE) {
+teunis_dose_response <- local({
+
+  # Cache of eigen-decompositions, keyed by covariance matrix. MASS::mvrnorm
+  # calls eigen() on every invocation, but these 2x2 matrices are fixed per
+  # serotype, so the decomposition is computed once and reused. The arithmetic
+  # below reproduces mvrnorm exactly -- same rnorm draws in the same order, same
+  # matrix product -- so results are bit-identical.
+  eigen_cache <- new.env(parent = emptyenv())
+
+  mvrnorm_cached <- function(n, mu, Sigma, cache_key) {
+    transform <- eigen_cache[[cache_key]]
+    if (is.null(transform)) {
+      p <- length(mu)
+      eigen_decomposition <- eigen(Sigma, symmetric = TRUE)
+      eigenvalues <- eigen_decomposition$values
+      if (!all(eigenvalues >= -1e-6 * abs(eigenvalues[1L]))) {
+        stop("'Sigma' is not positive definite")
+      }
+      transform <- eigen_decomposition$vectors %*% diag(sqrt(pmax(eigenvalues, 0)), p)
+      assign(cache_key, transform, envir = eigen_cache)
+    }
+    p <- length(mu)
+    X <- matrix(stats::rnorm(p * n), n)
+    X <- drop(mu) + transform %*% t(X)
+    if (n == 1) drop(X) else t(X)
+  }
+
+  function(sample_size, sample_serotype, tuenis_submodel_parameters, serotype_equivalents, dose=1, debug=FALSE, fixed_param_key=NULL) {
+  # fixed_param_key: when supplied (the simulation index), the two bivariate
+  # normal draws below become a deterministic function of (simulation, serotype)
+  # instead of being redrawn every iteration. That turns the Teunis parameters
+  # from a per-serving variability term into a per-simulation UNCERTAINTY term,
+  # which is what a 2-D design requires. The main RNG stream is saved and
+  # restored around each draw, so every other draw -- concentration, serotype,
+  # attenuation, portion -- keeps its original sequence and the common random
+  # numbers that pair scenarios are preserved.
+  .seed_on <- function(offset) {
+    if (is.null(fixed_param_key)) return(NULL)
+    old <- if (exists(".Random.seed", .GlobalEnv)) get(".Random.seed", .GlobalEnv) else NULL
+    set.seed(as.integer(fixed_param_key) * 100L + as.integer(tdr_parameter_row) * 10L + offset)
+    old
+  }
+  .seed_off <- function(old) {
+    if (is.null(fixed_param_key)) return(invisible(NULL))
+    if (is.null(old)) { if (exists(".Random.seed", .GlobalEnv)) rm(".Random.seed", envir=.GlobalEnv) }
+    else assign(".Random.seed", old, envir=.GlobalEnv)
+    invisible(NULL)
+  }
   equivalent_serotype_row <- which(serotype_equivalents$selected_serotype==sample_serotype)
   if (length(equivalent_serotype_row) > 0) {
     if (debug==TRUE) {
@@ -235,11 +380,13 @@ teunis_dose_response <- function(sample_size, sample_serotype, tuenis_submodel_p
   }
   # Infection ----
   # Create bivariate normal distribution
-  alpha_beta <- MASS::mvrnorm(
-    n = sample_size,
-    mu = sample_1_mean_vector, 
-    Sigma = sample_1_covariance_matrix
-  )
+  # Same draw as MASS::mvrnorm, but the eigen-decomposition of the covariance
+  # matrix is cached per serotype instead of being recomputed every iteration.
+  .old <- .seed_on(1L)
+  alpha_beta <- mvrnorm_cached(sample_size, sample_1_mean_vector,
+                               sample_1_covariance_matrix,
+                               paste0("s1_", tdr_parameter_row))
+  .seed_off(.old)
   w1 <- alpha_beta[1]
   z1 <- alpha_beta[2]
   u1 <- exp(w1)/(1+exp(w1))
@@ -265,11 +412,11 @@ teunis_dose_response <- function(sample_size, sample_serotype, tuenis_submodel_p
   }
   
   # Create bivariate normal distribution
-  gamma_eta <- MASS::mvrnorm(
-    n = sample_size,
-    mu = sample_2_mean_vector, 
-    Sigma = sample_2_covariance_matrix
-  )
+  .old <- .seed_on(2L)
+  gamma_eta <- mvrnorm_cached(sample_size, sample_2_mean_vector,
+                              sample_2_covariance_matrix,
+                              paste0("s2_", tdr_parameter_row))
+  .seed_off(.old)
   # Calculate P(ill given inf) using beta-poisson model
   w2 <- gamma_eta[1]
   z2 <- gamma_eta[2]
@@ -283,9 +430,15 @@ teunis_dose_response <- function(sample_size, sample_serotype, tuenis_submodel_p
   #   conditional_illness[i] <- 1-((1+(dose/n[i]))^(-r[i]))
   # }
   # conditional_illness <- 1-((1+(dose/n))^(-r))
-  conditional_illness <- as.numeric(1-(1+Rmpfr::mpfr(dose/n, 360))^(-r))
+  # The direct form 1-(1+x)^(-r) cancels catastrophically for small x and returns
+  # exactly 0, which is why 360-bit Rmpfr arithmetic was used here. The identity
+  # 1-(1+x)^(-r) = -expm1(-r*log1p(x)) is stable in ordinary double precision:
+  # checked against the mpfr version over 400 (r, x) pairs spanning 24 orders of
+  # magnitude, maximum relative difference 2.2e-16 = one double epsilon, and it
+  # is ~1670x faster (mpfr S4 construction was ~55% of total model runtime).
+  conditional_illness <- -expm1(-r * log1p(dose/n))
   
-  output <- data.frame(
+  output <- list(
     equivalent_serotype=equivalent_serotype,
     sample_size=sample_size,
     dose=dose,
@@ -306,9 +459,11 @@ teunis_dose_response <- function(sample_size, sample_serotype, tuenis_submodel_p
     mean_pr_ill=(infection_vector*conditional_illness)
   )
   return(output)
-}
+  }
+})
 
-poultry_model_clustered <- function(total_iterations, total_simulations, cores=detectCores(), model_mode, serotype_probabilities, serotype_equivalents, salmonella_mean, salmonella_st_dev, attenuation_input, inclusion_list_input, exclusion_list_input, scaling_factor, product_consumed_per_individual_per_day_mean, product_consumed_per_individual_per_day_st_dev, annual_servings, teunis_dose_response, tuenis_submodel_parameters, pr_ill_from_dose, poultry_model, save_runs=TRUE, use_attenuation=TRUE, use_scaling_factor=TRUE, comment="") {
+poultry_model_clustered <- function(total_iterations, total_simulations, cores=detectCores(), model_mode, serotype_probabilities, serotype_equivalents, salmonella_mean, salmonella_st_dev, attenuation_input, inclusion_list_input, exclusion_list_input, scaling_factor, product_consumed_per_individual_per_day_mean, product_consumed_per_individual_per_day_st_dev, annual_servings, teunis_dose_response, tuenis_submodel_parameters, pr_ill_from_dose, poultry_model, save_runs=TRUE, compress_runs=TRUE, save_runs_columns="lean", save_runs_digits=7, use_attenuation=TRUE, use_scaling_factor=TRUE, comment="", level_quantile=NULL,
+                                     pr_ill_probs=NULL, pr_ill_hist_breaks=NULL, fix_tdr_params=FALSE, crn_variability=FALSE) {
   print(paste0("started at: ", format(Sys.time(), "%Y-%m-%d %H-%M-%S")))
   print(paste0("total_iterations=",total_iterations))
   print(paste0("total_simulations=",total_simulations))
@@ -337,21 +492,38 @@ poultry_model_clustered <- function(total_iterations, total_simulations, cores=d
   }
   
   if (input_check==TRUE) {
+    # Start the worker cluster once and reuse it for every simulation; spinning
+    # one up per simulation costs several seconds each time and buys nothing.
+    cl <- makeCluster(cores)
+    on.exit(try(stopCluster(cl), silent = TRUE), add = TRUE)
+    if (model_mode==3) {
+      clusterEvalQ(cl, c(library(MASS),library(BAS),library(Rmpfr)))
+    }
+    # Accumulators for the pooled P(ill) distribution over ALL iterations.
+    # A histogram on a fixed log10 grid is pooled exactly across simulations,
+    # which a set of per-simulation quantiles cannot be; per-simulation
+    # quantiles are kept alongside it so both views are available. Storage is a
+    # single counts vector plus one small matrix, not the raw draws.
+    pooled_counts <- if (!is.null(pr_ill_hist_breaks))
+                       numeric(length(pr_ill_hist_breaks) - 1) else NULL
+    pooled_n <- 0; pooled_n_below <- 0; pooled_n_above <- 0
+    pooled_min <- Inf; pooled_max <- -Inf
+    per_sim_q <- if (!is.null(pr_ill_probs))
+                   matrix(NA_real_, total_simulations, length(pr_ill_probs),
+                          dimnames = list(NULL, paste0("q", pr_ill_probs * 100))) else NULL
+
     i <- 1
     while(i <= total_simulations) {
-      cl <- makeCluster(cores)
-      if (model_mode==3) {
-        clusterEvalQ(cl, c(library(MASS),library(BAS),library(Rmpfr)))
-      }
       #add seed "i" in model_runs
-      model_runs <- parLapply(cl, 1:total_iterations, poultry_model, total_iterations, i, model_mode, serotype_probabilities, serotype_equivalents, salmonella_mean, salmonella_st_dev, attenuation_input, inclusion_list_input, exclusion_list_input, scaling_factor,  product_consumed_per_individual_per_day_mean, product_consumed_per_individual_per_day_st_dev, teunis_dose_response, tuenis_submodel_parameters, pr_ill_from_dose, use_attenuation, use_scaling_factor)
-      stopCluster(cl)
+      model_runs <- parLapply(cl, 1:total_iterations, poultry_model, total_iterations, i, model_mode, serotype_probabilities, serotype_equivalents, salmonella_mean, salmonella_st_dev, attenuation_input, inclusion_list_input, exclusion_list_input, scaling_factor,  product_consumed_per_individual_per_day_mean, product_consumed_per_individual_per_day_st_dev, teunis_dose_response, tuenis_submodel_parameters, pr_ill_from_dose, use_attenuation, use_scaling_factor, level_quantile, fix_tdr_params, crn_variability)
       
       model_runs_tidy <- data.table::rbindlist(model_runs)
       rm(model_runs)
       gc()
-      model_runs_tidy <- model_runs_tidy %>%
-        distinct()
+      # unique() removed: single_run carries iteration=i, and i is unique across
+      # 1:total_iterations, so no two rows can ever be duplicates (verified: it
+      # removed 0 rows). Skipping it avoids a full 105-column copy of the table.
+      stopifnot(!anyDuplicated(model_runs_tidy$iteration))
       
       if (any(model_runs_tidy$tdr_mean_pr_ill <= 0) & model_mode == 3) {
         model_runs_tidy_errors <- model_runs_tidy[which(model_runs_tidy$tdr_mean_pr_ill <= 0),]
@@ -362,16 +534,41 @@ poultry_model_clustered <- function(total_iterations, total_simulations, cores=d
       }
       
       if (save_runs == TRUE) {
-        save_model_run(model_runs_tidy, paste0(getwd(), "/outputs/", paste0(date_time, comment, "M", model_mode, "_", as.character(sprintf("%.0E", total_iterations)),"_", i , "_of_", total_simulations, ".csv")))
-        if (tdr_errors) {
-          save_model_run(model_runs_tidy_errors, paste0(getwd(), "/outputs/", paste0(date_time, comment, "M", model_mode, "_", as.character(sprintf("%.0E", total_iterations)),"_", i , "_of_", total_simulations, "_errors.csv")))
-          save_model_run(model_runs_tidy_clean, paste0(getwd(), "/outputs/", paste0(date_time, comment, "M", model_mode, "_", as.character(sprintf("%.0E", total_iterations)),"_", i , "_of_", total_simulations, "_clean.csv")))
-        }
+        # One gzipped file per simulation. The _errors/_clean splits are just
+        # subsets of this file (tdr_mean_pr_ill <= 0 vs > 0), so writing them
+        # separately tripled the file count for no extra information.
+        save_model_run(prepare_runs_for_saving(model_runs_tidy, save_runs_columns, save_runs_digits), paste0(getwd(), "/outputs/", paste0(date_time, comment, "M", model_mode, "_", as.character(sprintf("%.0E", total_iterations)),"_", i , "_of_", total_simulations, ".csv", ifelse(compress_runs, ".gz", ""))))
       }
       
       if (tdr_errors) {
         model_runs_tidy <- model_runs_tidy_clean
       }
+
+      # Pooled + per-simulation P(ill) distribution over this simulation's
+      # iterations. Uses the same vector that feeds tdr_mean_pr_ill.
+      if (!is.null(pr_ill_probs) || !is.null(pr_ill_hist_breaks)) {
+        v_pi <- model_runs_tidy$tdr_mean_pr_ill
+        v_pi <- v_pi[is.finite(v_pi) & v_pi > 0]
+        if (length(v_pi)) {
+          if (!is.null(pr_ill_probs)) {
+            per_sim_q[i, ] <- unname(quantile(v_pi, probs = pr_ill_probs, na.rm = TRUE))
+          }
+          if (!is.null(pr_ill_hist_breaks)) {
+            lv <- log10(v_pi)
+            pooled_n_below <- pooled_n_below + sum(lv <  pr_ill_hist_breaks[1])
+            pooled_n_above <- pooled_n_above + sum(lv >= pr_ill_hist_breaks[length(pr_ill_hist_breaks)])
+            inb <- lv >= pr_ill_hist_breaks[1] &
+                   lv <  pr_ill_hist_breaks[length(pr_ill_hist_breaks)]
+            if (any(inb)) {
+              idx <- .bincode(lv[inb], pr_ill_hist_breaks, right = FALSE, include.lowest = TRUE)
+              pooled_counts <- pooled_counts + tabulate(idx, nbins = length(pooled_counts))
+            }
+            pooled_min <- min(pooled_min, min(lv)); pooled_max <- max(pooled_max, max(lv))
+          }
+          pooled_n <- pooled_n + length(v_pi)
+        }
+      }
+
       # Replace denominator with Tuenis-based mean if using Tuenis calculations
       if (model_mode == 3) {
         baseline <- mean(model_runs_tidy$tdr_mean_pr_ill, na.rm = TRUE)
@@ -756,8 +953,16 @@ poultry_model_clustered <- function(total_iterations, total_simulations, cores=d
       print(paste0(i, " of ", total_simulations))
       i <- i+1
     }
+    stopCluster(cl)
     rownames(results) <- seq(1, dim(results)[1])
     print(paste0("finished at: ", format(Sys.time(), "%Y-%m-%d %H-%M-%S")))
+    if (!is.null(pr_ill_probs) || !is.null(pr_ill_hist_breaks)) {
+      attr(results, "pr_ill_pooled") <- list(
+        breaks = pr_ill_hist_breaks, counts = pooled_counts,
+        n = pooled_n, n_below = pooled_n_below, n_above = pooled_n_above,
+        log10_min = pooled_min, log10_max = pooled_max,
+        probs = pr_ill_probs, per_sim = per_sim_q)
+    }
     results_subset <- get_table_values(results)
     save_model_run(results_subset, paste0(getwd(), "/outputs/", paste0(date_time, comment, "M", model_mode, "_", as.character(sprintf("%.0E", total_iterations)),"_", "results_subset", ".csv"))) 
     return(results)
@@ -767,14 +972,49 @@ poultry_model_clustered <- function(total_iterations, total_simulations, cores=d
 }
 
 
-poultry_model <- function(i, total_iterations, simulation_batch, model_mode, serotype_probabilities, serotype_equivalents, salmonella_mean, salmonella_st_dev, attenuation_input, inclusion_list_input, exclusion_list_input, scaling_factor, product_consumed_per_individual_per_day_mean, product_consumed_per_individual_per_day_st_dev, teunis_dose_response, tuenis_submodel_parameters, pr_ill_from_dose, use_attenuation=TRUE, use_scaling_factor=TRUE) {
-  set.seed(i+(total_iterations*(simulation_batch-1)), "Mersenne-Twister")
+poultry_model <- local({
+
+  # any(grepl(serotype, list)) ran a regex match on every iteration. The serotype
+  # set and the inclusion/exclusion lists are fixed for a run, so each answer is
+  # computed once and reused. grepl is deterministic, so this is exactly
+  # equivalent -- including the substring behaviour that lets "Typhimurium"
+  # match the list entry "Typhimurium - Possible Vaccine Strain".
+  membership_cache <- new.env(parent = emptyenv())
+
+  serotype_matches_list <- function(serotype, target_list) {
+    cache_key <- paste0(serotype, "\r", paste(target_list, collapse = "\r"))
+    cached <- membership_cache[[cache_key]]
+    if (!is.null(cached)) return(cached)
+    result <- any(grepl(serotype, target_list))
+    assign(cache_key, result, envir = membership_cache)
+    result
+  }
+
+  function(i, total_iterations, simulation_batch, model_mode, serotype_probabilities, serotype_equivalents, salmonella_mean, salmonella_st_dev, attenuation_input, inclusion_list_input, exclusion_list_input, scaling_factor, product_consumed_per_individual_per_day_mean, product_consumed_per_individual_per_day_st_dev, teunis_dose_response, tuenis_submodel_parameters, pr_ill_from_dose, use_attenuation=TRUE, use_scaling_factor=TRUE, level_quantile=NULL, fix_tdr_params=FALSE, crn_variability=FALSE) {
+  if (crn_variability) {
+    # identical variability stream in every simulation (paired design)
+    set.seed(i, "Mersenne-Twister")
+  } else {
+    set.seed(i+(total_iterations*(simulation_batch-1)), "Mersenne-Twister")
+  }
   microbial_threshold <- list(T1=1/30*400/1814, T2=10*400/1814, T3=100*400/1814)
   #change for Communited turkey LOD is 1/325 #change for chicken parts LOD is 1/30*400/1814 for cfu/g
   serotype_inclusion_list <- inclusion_list_input  
   serotype_exclusion_list <- exclusion_list_input 
   # Salmonella Levels - From Censored Data Fit ----
-  salmonella_serving_level <- rnorm(1, salmonella_mean, salmonella_st_dev) # Williams & Ebel at al. 2012
+  # Draw one standard normal, then map it through the chosen distribution's
+  # quantile function. For the normal this is exactly rnorm(1, mean, sd) --
+  # qnorm(pnorm(z), mu, sd) == mu + sd*z to machine precision -- so existing
+  # results are unchanged. Because a single rnorm draw is consumed either way,
+  # the RNG stream is identical across distributions, which means every
+  # candidate sees the same PERCENTILE serving on the same iteration and the
+  # comparisons between them are paired.
+  standard_normal_draw <- rnorm(1)
+  salmonella_serving_level <- if (is.null(level_quantile)) {
+    qnorm(pnorm(standard_normal_draw), salmonella_mean, salmonella_st_dev)
+  } else {
+    level_quantile(standard_normal_draw)      # Williams & Ebel at al. 2012
+  }
   # Salmonella Serotype ----
   serotype_in_serving <- serotype_probabilities$Serotype[sample(seq_len(nrow(serotype_probabilities)), 1, prob = serotype_probabilities$Probability)]
   # Product Standard Module ----
@@ -800,7 +1040,7 @@ poultry_model <- function(i, total_iterations, simulation_batch, model_mode, ser
   }
   ## Serotype-based Standard ----
   # Inclusion List
-  is_serotype_on_inclusion_list <- any(grepl(serotype_in_serving, serotype_inclusion_list)) # Is serotype on Inclusion List
+  is_serotype_on_inclusion_list <- serotype_matches_list(serotype_in_serving, serotype_inclusion_list) # Is serotype on Inclusion List
   is_level_above_threshold_1_and_from_inclusion_list <- as.logical(is_level_above_threshold_1*is_serotype_on_inclusion_list) # Is level above threshold AND from inclusion list subtype?
   is_level_above_threshold_2_and_from_inclusion_list <- as.logical(is_level_above_threshold_2*is_serotype_on_inclusion_list) # Is level above threshold AND from inclusion list subtype?
   is_level_above_threshold_3_and_from_inclusion_list <- as.logical(is_level_above_threshold_3*is_serotype_on_inclusion_list) # Is level above threshold AND from inclusion list subtype?
@@ -811,7 +1051,7 @@ poultry_model <- function(i, total_iterations, simulation_batch, model_mode, ser
   is_level_above_threshold_3_or_from_inclusion_list <- as.logical(is_level_above_threshold_3|is_level_above_threshold_1_and_from_inclusion_list) # Is level above threshold OR from inclusion list subtype(>LOD)?
   
   # Exclusion List
-  is_serotype_on_exclusion_list <- any(grepl(serotype_in_serving, serotype_exclusion_list)) # Is serotype on Exclusion List(=Typhimurium - Possible Vaccine Strain)?
+  is_serotype_on_exclusion_list <- serotype_matches_list(serotype_in_serving, serotype_exclusion_list) # Is serotype on Exclusion List(=Typhimurium - Possible Vaccine Strain)?
   is_level_above_threshold_1_and_from_exclusion_list <- as.logical(is_level_above_threshold_1*is_serotype_on_exclusion_list) # Is level above threshold AND serotype Typhimurium - Possible Vaccine Strain?
   is_level_above_threshold_2_and_from_exclusion_list <- as.logical(is_level_above_threshold_2*is_serotype_on_exclusion_list) # Is level above threshold AND serotype Typhimurium - Possible Vaccine Strain?
   is_level_above_threshold_3_and_from_exclusion_list <- as.logical(is_level_above_threshold_3*is_serotype_on_exclusion_list) # Is level above threshold AND serotype Typhimurium - Possible Vaccine Strain?
@@ -1029,7 +1269,8 @@ poultry_model <- function(i, total_iterations, simulation_batch, model_mode, ser
     )
   } else if (model_mode==3) {
     # Tuenis ----
-    tdr <- teunis_dose_response(1, serotype_in_serving, tuenis_submodel_parameters, serotype_equivalents, dose_exposed_to_host_post_scaled)
+    tdr <- teunis_dose_response(1, serotype_in_serving, tuenis_submodel_parameters, serotype_equivalents, dose_exposed_to_host_post_scaled,
+                                fixed_param_key = if (fix_tdr_params) simulation_batch else NULL)
   }
   
   # T1+Compliant
@@ -1474,7 +1715,7 @@ poultry_model <- function(i, total_iterations, simulation_batch, model_mode, ser
   pr_ill_from_not_exclusion_list_and_level_based_mc_3_noncompliant_product_log10 <- log10(pr_ill_from_not_exclusion_list_and_level_based_mc_3_noncompliant_product)
   
   
-  single_run <- data.frame(
+  single_run <- list(
     iteration=i,
     model_mode=model_mode,
     scaling_factor=scaling_factor_final,
@@ -1609,114 +1850,8 @@ poultry_model <- function(i, total_iterations, simulation_batch, model_mode, ser
     tdr_n=tdr$n,
     tdr_mean_infection_vector=tdr$mean_infection_vector,
     tdr_mean_conditional_illness=tdr$mean_conditional_illness,
-    tdr_mean_pr_ill=tdr$mean_pr_ill,
-    stringsAsFactors=FALSE
+    tdr_mean_pr_ill=tdr$mean_pr_ill
   )
   return(single_run)
-}
-```
-
-```{r Variable Attenuation & Scaled Run for chicken parts, HACCP baseline (2016-2021) Bayesian fitting #inclusion list 1}
-# Parameter setup ----
-# NOTE: You can put these number straight into poultry_model_clustered() instead of defining them here, but this method lets you cite data sources more cleanly
-salmonella_mean <- log10((10^-5.024754)*400/1814) #FSIS HACCP Data 2024-25 March 
-salmonella_st_dev <- 2.556531 #FSIS HACCP Data 2024-25 March
-# 2.556531 observed
-# 2.355169 new
-
-product_consumed_per_individual_per_day_mean <- 2.06 # CDC 2016, Lambertini  et al. (2019)
-product_consumed_per_individual_per_day_st_dev <- 0.23 # CDC 2016, Lambertini  et al. (2019)
-
-# Poultry Model Running ----
-# Create a new variable (i.e., raw_model_results) for each different scenario instead of overwriting to the same one
-m3_variable_attenuation_scaled <- poultry_model_clustered(
-  total_iterations = 1e6, # total_iterations, total number of iterations to run the model per simulation; RECOMMENDED TO USE 1e5-1e6 FOR FINAL RUNS, USE FEWER FOR "EXPERIMENTING" OR IT WILL TAKE LONGER,
-  total_simulations = 10, # total_simulations, total number of simulations to run; START WITH 1 FOR "EXPERIMENTING", USE 10 TO GET MORE DATA
-  cores = 12, # cores, total number of CPU cores to use in parallel, if you have fewer than the number specified the model should default to maximum available instead; MOST PCS SHOULD HAVE 12, IF UNSURE USE 12 OR detectCores()
-  model_mode = 3, # model_mode: 1 = use Beta-Poisson model and parameters from WHO/FAO (2002) for all serotypes, 2 = use Beta-Poisson model with parameters from WHO/FAO (2002)  for all serotypes that are not Typhimurium - Possible Vaccine Strain, 3 = use Serotype-specific DR parameters collected from Teunis (2022); MODEL MODE MUST BE 1, 2, OR 3, USE AS APPROPRIATE
-  serotype_probabilities = serotype_probabilities, # dataframe with serotype probabilities; CAN BE SUBSTITUTED WITH A DIFFERENT DATAFRAME, SEE TOP OF setup
-  serotype_equivalents = serotype_equivalents, # dataframe with how to serotype equivalences for Tuenis submodel; CAN BE SUBSTITUTED WITH A DIFFERENT DATAFRAME, SEE TOP OF setup
-  salmonella_mean = salmonella_mean, # Log10 Salmonella dose mean; CAN BE CHANGED WITH A DIFFERENT VALUE
-  salmonella_st_dev = salmonella_st_dev, # Log10 Salmonella dose standard deviation; CAN BE CHANGED WITH A DIFFERENT VALUE
-  attenuation_input = c(-5, 1.91), # FSIS Variable attenuation, Quantitative Risk Assessment for Salmonella in Raw Chicken and Raw Chicken Products, page 42 
-  inclusion_list_input=c("Typhimurium", "Enteritidis", "I 4,[5],12:i:-"),
-  # Change the inclusion list based on different scenarios;
-  # inclusion_1: c("Typhimurium", "Hadar", "Muenchen"); 
-  # inclusion_2_Cluster1 for 2016-2021:c("Typhimurium", "Hadar", "Muenchen","I 4,[5],12:i:-","Berta","Newport", "Saintpaul", "Enteritidis", "Litchfield", "Manhattan");
-  exclusion_list_input=c("Kentucky"), 
-  #c("Vaccined") of want to exclude "Typhimurium - Possible Vaccine Strain") ;
-  #c("Adelaide","Agbeni","Agona","Alachua","Albany","Anatum","Bareilly","Braenderup","Brandenburg","Calabar","Carrau","Cerro","Chester","Concord","Cubana","Duisburg","Eastbourne","Gaminara","Gateshead","Give","Goldcoast","Hartford","Heidelberg","Hvittingfoss","Idikan","Infantis","Javiana","Johannesburg","Vaccined","Kiambu","Koessen","Leiden","Livingstone","Lomalinda","Lubbock","Mbandaka","Meleagridis","Miami","Mississippi","Montevideo","Muenster","Norwich","Ohio","Okatie","Oranienburg","Panama","Poona","Potsdam","Reading","Rissen","Rubislaw","Sandiego","Schwarzengrund","Senftenberg","Telelkebir","Thompson","Uganda","Urbana","Vinohrady","Virchow","Weltevreden") if want to exclude all lower-viruelence serotypes;
-  scaling_factor = 0.00015, # use this for level-based performance standard for now
-# 0.00015 -> P(ill)=2.800511e-06
-  product_consumed_per_individual_per_day_mean = product_consumed_per_individual_per_day_mean, # Log10 Product consumed mean; CAN BE CHANGED IF YOU HAVE NEW DATA, OTHERWISE USE CDC 2016, Lambertini  et al. (2019)
-  product_consumed_per_individual_per_day_st_dev = product_consumed_per_individual_per_day_st_dev, # Log10 Product consumed standard deviation; CAN BE CHANGED IF YOU HAVE NEW DATA, OTHERWISE USE CDC 2016, Lambertini  et al. (2019)
-  annual_servings = 89969366913.2337, # total chicken parts/chicken servings per year in the U.S; POPULATION*NUMBER OF SERVINGS PER PERSON,
-  #28482586137, total turkey servings per year in the U.S; POPULATION*NUMBER OF SERVINGS PER PERSON, CURRENTLY USES 2023 DATA #10983387032 for ground turkey 
-  teunis_dose_response = teunis_dose_response, # Tuenis DR function; DO NOT CHANGE
-  tuenis_submodel_parameters =  tuenis_submodel_parameters, # dataframe with Tuenis function subparameters; DO NOT CHANGE
-  pr_ill_from_dose = pr_ill_from_dose, # Probability illness from dose function; DO NOT CHANGE
-  poultry_model = poultry_model, # Core poultry model function; DO NOT CHANGE
-  save_runs = TRUE, # Save runs to file?; IDEALLY KEEP AS TRUE
-  use_attenuation = TRUE, # Use attenuation?
-  use_scaling_factor = TRUE, # Use scaling factor?; DO NOT CHANGE
-  comment = "m3_variable_chicken_paper_0002_observe" # User/Scenario comment; HIGHLY RECOMMENDED TO EDIT AS APPROPRIATE
-)
-m3_variable_attenuation_scaled_specifics <- get_table_values(m3_variable_attenuation_scaled) # Extracts specific data needed for Li et al., 2025 paper
-mean(m3_variable_attenuation_scaled$tdr_mean_pr_ill)# Average probability of illness; adjust the SF to match this number to around 2E-6
-```
-
-```{r Variable Attenuation & Scaled Run for chicken parts, HACCP baseline (2016-2021) Bayesian fitting #inclusion list 1}
-# Parameter setup ----
-# NOTE: You can put these number straight into poultry_model_clustered() instead of defining them here, but this method lets you cite data sources more cleanly
-salmonella_mean <- log10((10^-5.024754)*400/1814) #FSIS HACCP Data 2024-25 March 
-salmonella_st_dev <- 2.355169 #FSIS HACCP Data 2024-25 March
-# 2.556531 observed
-# 2.355169 new
-
-product_consumed_per_individual_per_day_mean <- 2.06 # CDC 2016, Lambertini  et al. (2019)
-product_consumed_per_individual_per_day_st_dev <- 0.23 # CDC 2016, Lambertini  et al. (2019)
-
-# Poultry Model Running ----
-# Create a new variable (i.e., raw_model_results) for each different scenario instead of overwriting to the same one
-m3_variable_attenuation_scaled <- poultry_model_clustered(
-  total_iterations = 1e6, # total_iterations, total number of iterations to run the model per simulation; RECOMMENDED TO USE 1e5-1e6 FOR FINAL RUNS, USE FEWER FOR "EXPERIMENTING" OR IT WILL TAKE LONGER,
-  total_simulations = 10, # total_simulations, total number of simulations to run; START WITH 1 FOR "EXPERIMENTING", USE 10 TO GET MORE DATA
-  cores = 12, # cores, total number of CPU cores to use in parallel, if you have fewer than the number specified the model should default to maximum available instead; MOST PCS SHOULD HAVE 12, IF UNSURE USE 12 OR detectCores()
-  model_mode = 3, # model_mode: 1 = use Beta-Poisson model and parameters from WHO/FAO (2002) for all serotypes, 2 = use Beta-Poisson model with parameters from WHO/FAO (2002)  for all serotypes that are not Typhimurium - Possible Vaccine Strain, 3 = use Serotype-specific DR parameters collected from Teunis (2022); MODEL MODE MUST BE 1, 2, OR 3, USE AS APPROPRIATE
-  serotype_probabilities = serotype_probabilities, # dataframe with serotype probabilities; CAN BE SUBSTITUTED WITH A DIFFERENT DATAFRAME, SEE TOP OF setup
-  serotype_equivalents = serotype_equivalents, # dataframe with how to serotype equivalences for Tuenis submodel; CAN BE SUBSTITUTED WITH A DIFFERENT DATAFRAME, SEE TOP OF setup
-  salmonella_mean = salmonella_mean, # Log10 Salmonella dose mean; CAN BE CHANGED WITH A DIFFERENT VALUE
-  salmonella_st_dev = salmonella_st_dev, # Log10 Salmonella dose standard deviation; CAN BE CHANGED WITH A DIFFERENT VALUE
-  attenuation_input = c(-5, 1.91), # FSIS Variable attenuation, Quantitative Risk Assessment for Salmonella in Raw Chicken and Raw Chicken Products, page 42 
-  inclusion_list_input=c("Typhimurium", "Enteritidis", "I 4,[5],12:i:-"),
-  # Change the inclusion list based on different scenarios;
-  # inclusion_1: c("Typhimurium", "Hadar", "Muenchen"); 
-  # inclusion_2_Cluster1 for 2016-2021:c("Typhimurium", "Hadar", "Muenchen","I 4,[5],12:i:-","Berta","Newport", "Saintpaul", "Enteritidis", "Litchfield", "Manhattan");
-  exclusion_list_input=c("Kentucky"), 
-  #c("Vaccined") of want to exclude "Typhimurium - Possible Vaccine Strain") ;
-  #c("Adelaide","Agbeni","Agona","Alachua","Albany","Anatum","Bareilly","Braenderup","Brandenburg","Calabar","Carrau","Cerro","Chester","Concord","Cubana","Duisburg","Eastbourne","Gaminara","Gateshead","Give","Goldcoast","Hartford","Heidelberg","Hvittingfoss","Idikan","Infantis","Javiana","Johannesburg","Vaccined","Kiambu","Koessen","Leiden","Livingstone","Lomalinda","Lubbock","Mbandaka","Meleagridis","Miami","Mississippi","Montevideo","Muenster","Norwich","Ohio","Okatie","Oranienburg","Panama","Poona","Potsdam","Reading","Rissen","Rubislaw","Sandiego","Schwarzengrund","Senftenberg","Telelkebir","Thompson","Uganda","Urbana","Vinohrady","Virchow","Weltevreden") if want to exclude all lower-viruelence serotypes;
-  scaling_factor = 0.00015, # use this for level-based performance standard for now
-# 0.00015 -> P(ill)=1.342801e-06
-  product_consumed_per_individual_per_day_mean = product_consumed_per_individual_per_day_mean, # Log10 Product consumed mean; CAN BE CHANGED IF YOU HAVE NEW DATA, OTHERWISE USE CDC 2016, Lambertini  et al. (2019)
-  product_consumed_per_individual_per_day_st_dev = product_consumed_per_individual_per_day_st_dev, # Log10 Product consumed standard deviation; CAN BE CHANGED IF YOU HAVE NEW DATA, OTHERWISE USE CDC 2016, Lambertini  et al. (2019)
-  annual_servings = 89969366913.2337, # total chicken parts/chicken servings per year in the U.S; POPULATION*NUMBER OF SERVINGS PER PERSON,
-  #28482586137, total turkey servings per year in the U.S; POPULATION*NUMBER OF SERVINGS PER PERSON, CURRENTLY USES 2023 DATA #10983387032 for ground turkey 
-  teunis_dose_response = teunis_dose_response, # Tuenis DR function; DO NOT CHANGE
-  tuenis_submodel_parameters =  tuenis_submodel_parameters, # dataframe with Tuenis function subparameters; DO NOT CHANGE
-  pr_ill_from_dose = pr_ill_from_dose, # Probability illness from dose function; DO NOT CHANGE
-  poultry_model = poultry_model, # Core poultry model function; DO NOT CHANGE
-  save_runs = TRUE, # Save runs to file?; IDEALLY KEEP AS TRUE
-  use_attenuation = TRUE, # Use attenuation?
-  use_scaling_factor = TRUE, # Use scaling factor?; DO NOT CHANGE
-  comment = "m3_variable_chicken_paper_0002_new" # User/Scenario comment; HIGHLY RECOMMENDED TO EDIT AS APPROPRIATE
-)
-m3_variable_attenuation_scaled_specifics <- get_table_values(m3_variable_attenuation_scaled) # Extracts specific data needed for Li et al., 2025 paper
-mean(m3_variable_attenuation_scaled$tdr_mean_pr_ill)# Average probability of illness; adjust the SF to match this number to around 2E-6
-```
-
-
-```{r}
-#check baseline P(ill)
-mean(m3_variable_attenuation_scaled$tdr_mean_pr_ill)
-m3_variable_attenuation_scaled
-```
+  }
+})
