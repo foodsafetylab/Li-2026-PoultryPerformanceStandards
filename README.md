@@ -5,7 +5,7 @@
 
 ## Usage
 ### Setup
-- **Raw data** was extracted from USDA-FSIS HACCP verification from [FSIS Laboratory Sampling Data Webpage](https://www.fsis.usda.gov/news-events/publications/raw-poultry-sampling) accessed April, 2026. Raw data used in this study can be found [here](/Raw%20Data). 
+- **Raw data** was extracted from USDA-FSIS HACCP verification from [FSIS Laboratory Sampling Data Webpage](https://www.fsis.usda.gov/news-events/publications/raw-poultry-sampling) accessed April, 2026. Raw data used in this study can be found [here](./Raw%20Data). 
 - [analysis](/analysis) include the code for categorizing establishments under different [performance standards](/analysis/performance_stds_categorization.Rmd), [distribution fitting](analysis/fitting_distribution.Rmd), and quantitative microbial risk assessment [(QMRA)](analysis/QMRA.Rmd).
 
 
